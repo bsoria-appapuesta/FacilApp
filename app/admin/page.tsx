@@ -113,7 +113,7 @@ interface RedItem {
 export default function AdminPage() {
   const router = useRouter()
   const [verificandoSesion, setVerificandoSesion] = useState(true)
-  const [tab, setTab] = useState<'turnos' | 'servicios' | 'horarios_catalogo' | 'marca' | 'historial' | 'suscripcion'>('turnos')
+  const [tab, setTab] = useState<'turnos' | 'servicios' | 'horarios' | 'catalogo' | 'marca' | 'historial' | 'suscripcion'>('turnos')
   const [negocio, setNegocio] = useState<any>(null)
   const [turnos, setTurnos] = useState<any[]>([])
   const [servicios, setServicios] = useState<any[]>([])
@@ -127,6 +127,7 @@ export default function AdminPage() {
   const [horaCierre, setHoraCierre] = useState('18:00')
   const [intervaloMinutos, setIntervaloMinutos] = useState(30)
   const [horariosDias, setHorariosDias] = useState<HorariosDiasMap>(() => crearHorariosDiasPorDefecto('09:00', '18:00'))
+  const [horariosCopiados, setHorariosCopiados] = useState(false)
 
   const obtenerFechaLocal = () => {
     const d = new Date()
@@ -311,6 +312,8 @@ export default function AdminPage() {
       })
       return nuevo
     })
+    setHorariosCopiados(true)
+    setTimeout(() => setHorariosCopiados(false), 2000)
   }
 
   const obtenerDiasSemanaAdmin = () => {
@@ -1639,8 +1642,8 @@ export default function AdminPage() {
           </div>
         )}
 
-        {/* PESTAÑA 3: HORARIOS & CATÁLOGO */}
-        {tab === 'horarios_catalogo' && (
+        {/* PESTAÑA 3: HORARIOS */}
+        {tab === 'horarios' && (
           <form onSubmit={handleGuardarConfiguracion} className="space-y-6">
             <div className="bg-slate-900 p-6 rounded-3xl border border-slate-800 space-y-4 shadow-xl">
               <div className="flex items-center justify-between flex-wrap gap-2">
@@ -1727,10 +1730,14 @@ export default function AdminPage() {
                               type="button"
                               onClick={() => handleCopiarHorarioALosDemas(dia.key)}
                               title="Aplicar este mismo horario a todos los días abiertos"
-                              className="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-indigo-300 rounded-xl text-[11px] font-bold flex items-center gap-1 transition"
+                              className={`px-2.5 py-1.5 border rounded-xl text-[11px] font-bold flex items-center gap-1 transition ${
+                                horariosCopiados
+                                  ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300'
+                                  : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-indigo-300'
+                              }`}
                             >
                               <Copy className="w-3 h-3" />
-                              <span className="hidden sm:inline">Aplicar para todos</span>
+                              <span>{horariosCopiados ? '¡Aplicado!' : 'Aplicar a todos'}</span>
                             </button>
                           )}
                         </div>
@@ -1743,6 +1750,19 @@ export default function AdminPage() {
               </div>
             </div>
 
+            <button
+              type="submit"
+              disabled={cargando}
+              className="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-bold py-3.5 rounded-2xl text-xs transition shadow-lg"
+            >
+              Guardar Días y Horarios
+            </button>
+          </form>
+        )}
+
+        {/* PESTAÑA 4: CATÁLOGO */}
+        {tab === 'catalogo' && (
+          <form onSubmit={handleGuardarConfiguracion} className="space-y-6">
             <div className="bg-slate-900 p-6 rounded-3xl border border-slate-800 space-y-4 shadow-xl">
               <div className="flex items-center justify-between flex-wrap gap-2">
                 <h2 className="text-lg font-black text-white flex items-center gap-2">
@@ -1889,12 +1909,12 @@ export default function AdminPage() {
               disabled={cargando}
               className="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-bold py-3.5 rounded-2xl text-xs transition shadow-lg"
             >
-              Guardar Horarios y Catálogo
+              Guardar Catálogo
             </button>
           </form>
         )}
 
-        {/* PESTAÑA 4: PERFIL + SLUG */}
+        {/* PESTAÑA 5: PERFIL + SLUG */}
         {tab === 'marca' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             
@@ -2356,7 +2376,7 @@ export default function AdminPage() {
           </div>
         )}
 
-        {/* PESTAÑA 5: HISTORIAL */}
+        {/* PESTAÑA 6: HISTORIAL */}
         {tab === 'historial' && (
           <div className="space-y-6">
             <div className="bg-slate-900 p-6 rounded-3xl border border-slate-800 shadow-xl space-y-4">
@@ -2545,7 +2565,7 @@ export default function AdminPage() {
           </div>
         )}
 
-        {/* PESTAÑA 6: SUSCRIPCIÓN & PLAN (SOLO MERCADO PAGO) */}
+        {/* PESTAÑA 7: SUSCRIPCIÓN & PLAN (SOLO MERCADO PAGO) */}
         {tab === 'suscripcion' && (
           <div className="space-y-6 max-w-3xl">
             <div className="bg-slate-900 p-6 rounded-3xl border border-slate-800 shadow-xl space-y-2">
@@ -2668,15 +2688,27 @@ export default function AdminPage() {
           </button>
 
           <button
-            onClick={() => setTab('horarios_catalogo')}
+            onClick={() => setTab('horarios')}
             className={`shrink-0 flex flex-col items-center justify-center gap-1 px-4 py-2 rounded-2xl transition-all duration-200 ${
-              tab === 'horarios_catalogo'
+              tab === 'horarios'
                 ? 'bg-gradient-to-tr from-indigo-600 via-violet-600 to-fuchsia-500 text-white shadow-lg shadow-violet-500/40 scale-105'
                 : 'text-slate-400 hover:bg-white/5 hover:text-white'
             }`}
           >
             <Clock className="w-5 h-5" />
-            <span className="text-[11px] font-bold tracking-tight">Horarios & Catálogo</span>
+            <span className="text-[11px] font-bold tracking-tight">Horarios</span>
+          </button>
+
+          <button
+            onClick={() => setTab('catalogo')}
+            className={`shrink-0 flex flex-col items-center justify-center gap-1 px-4 py-2 rounded-2xl transition-all duration-200 ${
+              tab === 'catalogo'
+                ? 'bg-gradient-to-tr from-indigo-600 via-violet-600 to-fuchsia-500 text-white shadow-lg shadow-violet-500/40 scale-105'
+                : 'text-slate-400 hover:bg-white/5 hover:text-white'
+            }`}
+          >
+            <ImageIcon className="w-5 h-5" />
+            <span className="text-[11px] font-bold tracking-tight">Catálogo</span>
           </button>
 
           <button
