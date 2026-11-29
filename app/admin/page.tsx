@@ -1730,7 +1730,7 @@ export default function AdminPage() {
                               className="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-indigo-300 rounded-xl text-[11px] font-bold flex items-center gap-1 transition"
                             >
                               <Copy className="w-3 h-3" />
-                              <span className="hidden sm:inline">Copiar a activos</span>
+                              <span className="hidden sm:inline">Aplicar para todos</span>
                             </button>
                           )}
                         </div>
