@@ -82,6 +82,12 @@ function crearHorariosDiasPorDefecto(desde = '09:00', hasta = '18:00'): Horarios
   }
 }
 
+function horaAMinutos(horaStr: string): number {
+  if (!horaStr || !horaStr.includes(':')) return 0
+  const [h, m] = horaStr.split(':').map(Number)
+  return (h || 0) * 60 + (m || 0)
+}
+
 // Normalización automática para que nunca falte el código de país
 function formatearNumeroWhatsApp(telefono: string): string {
   let limpio = (telefono || '').replace(/\D/g, '')
@@ -299,6 +305,10 @@ export default function AdminPage() {
   function handleCopiarHorarioALosDemas(diaOrigenKey: string) {
     const origen = horariosDias[diaOrigenKey]
     if (!origen) return
+    if (horaAMinutos(origen.hasta) <= horaAMinutos(origen.desde)) {
+      alert('Corregí primero el horario del Lunes: la hora de cierre debe ser posterior a la de apertura.')
+      return
+    }
     setHorariosDias(prev => {
       const nuevo: HorariosDiasMap = { ...prev }
       Object.keys(nuevo).forEach(k => {
@@ -680,13 +690,21 @@ export default function AdminPage() {
       return
     }
 
+    const duracionNum = parseInt(duracionServicio || '30')
+    if (duracionNum > intervaloMinutos) {
+      const continuar = confirm(
+        `⚠️ Atención: Este servicio dura ${duracionNum} min y tus turnos están configurados cada ${intervaloMinutos} min.\n\nEsto puede hacer que se superponga con el turno siguiente.\n\n¿Querés guardarlo de todas formas?`
+      )
+      if (!continuar) return
+    }
+
     setCargando(true)
     if (servicioEditandoId) {
       const { error } = await supabase.from('servicios')
         .update({
           nombre: nomServicio,
           precio: parseFloat(precioServicio),
-          duracion_minutos: parseInt(duracionServicio || '30')
+          duracion_minutos: duracionNum
         })
         .eq('id', servicioEditandoId)
 
@@ -703,7 +721,7 @@ export default function AdminPage() {
           negocio_id: negocio.id,
           nombre: nomServicio,
           precio: parseFloat(precioServicio),
-          duracion_minutos: parseInt(duracionServicio || '30'),
+          duracion_minutos: duracionNum,
           activo: true
         }
       ])
@@ -860,6 +878,17 @@ export default function AdminPage() {
       return
     }
 
+    // Validar que ningún día abierto tenga hora de cierre anterior o igual a la apertura
+    for (const dia of DIAS_SEMANA_CONFIG) {
+      const cfg = horariosDias[dia.key]
+      if (cfg?.abierto && horaAMinutos(cfg.hasta) <= horaAMinutos(cfg.desde)) {
+        alert(
+          `⚠️ Error en el horario del ${dia.nombre}: la hora de cierre (${cfg.hasta}) no puede ser anterior o igual a la apertura (${cfg.desde}).\n\nRecordá usar formato de 24 hs (ej. 19:00 para las 7 de la tarde).`
+        )
+        return
+      }
+    }
+
     const primerDiaActivo = DIAS_SEMANA_CONFIG.find(d => horariosDias[d.key]?.abierto)
     const aperturaRespaldo = primerDiaActivo ? horariosDias[primerDiaActivo.key].desde : horaApertura
     const cierreRespaldo = primerDiaActivo ? horariosDias[primerDiaActivo.key].hasta : horaCierre
@@ -974,6 +1003,10 @@ export default function AdminPage() {
 
   const horariosDisponiblesManual = obtenerHorariosParaFecha(manualFecha)
   const horariosDisponiblesEdit = obtenerHorariosParaFecha(editFecha)
+
+  const duracionIngresadaNum = parseInt(duracionServicio || '0')
+  const haySuperposicionEnFormServicio = duracionIngresadaNum > intervaloMinutos
+  const serviciosConSuperposicion = servicios.filter(s => (s.duracion_minutos || 30) > intervaloMinutos)
 
   const turnosPendientes = turnos.filter(t => t.estado === 'pendiente')
   const turnosConfirmados = turnos.filter(t => t.estado === 'confirmado')
@@ -1592,10 +1625,21 @@ export default function AdminPage() {
                   placeholder="Duración (minutos)"
                   value={duracionServicio}
                   onChange={(e) => setDuracionServicio(e.target.value)}
-                  className="bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs text-white"
+                  className={`bg-slate-950 border rounded-xl p-3 text-xs text-white ${
+                    haySuperposicionEnFormServicio ? 'border-amber-500/60' : 'border-slate-800'
+                  }`}
                   required
                 />
               </div>
+
+              {haySuperposicionEnFormServicio && (
+                <div className="bg-amber-500/10 border border-amber-500/30 rounded-2xl p-3 flex items-start gap-2.5 text-amber-300 text-xs">
+                  <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                  <p className="leading-relaxed">
+                    <strong>Atención:</strong> Este servicio dura <strong>{duracionIngresadaNum} min</strong> y tus turnos están configurados cada <strong>{intervaloMinutos} min</strong>. Esto se puede superponer con el turno siguiente (podés cambiar el intervalo en la pestaña <strong>Horarios</strong>).
+                  </p>
+                </div>
+              )}
 
               <button
                 type="submit"
@@ -1611,32 +1655,43 @@ export default function AdminPage() {
               {servicios.length === 0 ? (
                 <p className="text-xs text-slate-500 text-center py-4">No tenés servicios agregados.</p>
               ) : (
-                servicios.map((s) => (
-                  <div key={s.id} className="bg-slate-950 p-4 rounded-2xl border border-slate-800 flex justify-between items-center gap-2">
-                    <div className="min-w-0 flex-1">
-                      <p className="font-bold text-sm text-white truncate">{s.nombre}</p>
-                      <p className="text-xs text-slate-400">⏱️ {s.duracion_minutos || 30} minutos</p>
-                    </div>
+                servicios.map((s) => {
+                  const dur = s.duracion_minutos || 30
+                  const excedeIntervalo = dur > intervaloMinutos
+                  return (
+                    <div key={s.id} className="bg-slate-950 p-4 rounded-2xl border border-slate-800 flex justify-between items-center gap-2">
+                      <div className="min-w-0 flex-1">
+                        <p className="font-bold text-sm text-white truncate">{s.nombre}</p>
+                        <div className="flex items-center gap-2 flex-wrap mt-0.5">
+                          <p className="text-xs text-slate-400">⏱️ {dur} minutos</p>
+                          {excedeIntervalo && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 flex items-center gap-1">
+                              <AlertTriangle className="w-3 h-3 text-amber-400" /> Supera intervalo ({intervaloMinutos} min)
+                            </span>
+                          )}
+                        </div>
+                      </div>
 
-                    <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-                      <span className="font-black text-emerald-400 text-sm whitespace-nowrap">${s.precio}</span>
-                      <button
-                        type="button"
-                        onClick={() => iniciarEdicionServicio(s)}
-                        className="p-2 bg-indigo-600/20 text-indigo-400 rounded-xl"
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleEliminarServicio(s.id)}
-                        className="p-2 bg-rose-600/20 text-rose-400 rounded-xl"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+                        <span className="font-black text-emerald-400 text-sm whitespace-nowrap">${s.precio}</span>
+                        <button
+                          type="button"
+                          onClick={() => iniciarEdicionServicio(s)}
+                          className="p-2 bg-indigo-600/20 text-indigo-400 rounded-xl"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleEliminarServicio(s.id)}
+                          className="p-2 bg-rose-600/20 text-rose-400 rounded-xl"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ))
+                  )
+                })
               )}
             </div>
           </div>
@@ -1652,7 +1707,7 @@ export default function AdminPage() {
                     <Clock className="w-5 h-5 text-indigo-400" />
                     Días y Horarios de Atención
                   </h2>
-                  <p className="text-xs text-slate-400">Activá cada día y definí su horario de apertura y cierre</p>
+                  <p className="text-xs text-slate-400">Activá cada día y definí su horario de apertura y cierre (formato 24 hs)</p>
                 </div>
 
                 <div className="flex items-center gap-2 bg-slate-950 px-3 py-2 rounded-xl border border-slate-800">
@@ -1671,78 +1726,120 @@ export default function AdminPage() {
                 </div>
               </div>
 
+              {serviciosConSuperposicion.length > 0 && (
+                <div className="bg-amber-500/10 border border-amber-500/30 rounded-2xl p-3 flex items-start gap-2.5 text-amber-300 text-xs">
+                  <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                  <p className="leading-relaxed">
+                    <strong>Atención:</strong> Tenés {serviciosConSuperposicion.length === 1 ? 'un servicio' : `${serviciosConSuperposicion.length} servicios`} ({serviciosConSuperposicion.map(s => `${s.nombre} - ${s.duracion_minutos} min`).join(', ')}) que duran más que tus turnos cada <strong>{intervaloMinutos} min</strong> y podrían superponerse.
+                  </p>
+                </div>
+              )}
+
               <div className="space-y-2">
                 {DIAS_SEMANA_CONFIG.map((dia, idx) => {
                   const config = horariosDias[dia.key] || { abierto: false, desde: '09:00', hasta: '18:00' }
+                  const minDesde = horaAMinutos(config.desde)
+                  const minHasta = horaAMinutos(config.hasta)
+                  const horarioInvalido = config.abierto && minHasta <= minDesde
+
+                  // Si puso ej. 07:00 en vez de 19:00, sugerimos +12 hs
+                  const [hHasta, mHasta] = (config.hasta || '00:00').split(':').map(Number)
+                  const puedeSugerirPM = horarioInvalido && hHasta >= 1 && hHasta <= 11 && (hHasta + 12) * 60 + mHasta > minDesde
+                  const sugerenciaPM = puedeSugerirPM ? `${String(hHasta + 12).padStart(2, '0')}:${String(mHasta).padStart(2, '0')}` : ''
+
                   return (
                     <div
                       key={dia.key}
-                      className={`p-3 rounded-2xl border transition flex items-center justify-between gap-3 flex-wrap ${
-                        config.abierto
+                      className={`p-3 rounded-2xl border transition space-y-2 ${
+                        horarioInvalido
+                          ? 'bg-rose-950/20 border-rose-500/50'
+                          : config.abierto
                           ? 'bg-slate-950 border-slate-800'
                           : 'bg-slate-950/40 border-slate-800/50 opacity-60'
                       }`}
                     >
-                      <div className="flex items-center gap-3 min-w-[130px]">
-                        <button
-                          type="button"
-                          onClick={() => handleActualizarDia(dia.key, 'abierto', !config.abierto)}
-                          className={`w-10 h-6 rounded-full transition relative shrink-0 ${
-                            config.abierto ? 'bg-indigo-600' : 'bg-slate-700'
-                          }`}
-                          aria-label={`Alternar ${dia.nombre}`}
-                        >
-                          <span
-                            className={`block w-4 h-4 rounded-full bg-white transition-transform absolute top-1 ${
-                              config.abierto ? 'translate-x-5' : 'translate-x-1'
+                      <div className="flex items-center justify-between gap-3 flex-wrap">
+                        <div className="flex items-center gap-3 min-w-[130px]">
+                          <button
+                            type="button"
+                            onClick={() => handleActualizarDia(dia.key, 'abierto', !config.abierto)}
+                            className={`w-10 h-6 rounded-full transition relative shrink-0 ${
+                              config.abierto ? 'bg-indigo-600' : 'bg-slate-700'
                             }`}
-                          />
-                        </button>
-                        <span className="text-xs font-extrabold text-white">{dia.nombre}</span>
+                            aria-label={`Alternar ${dia.nombre}`}
+                          >
+                            <span
+                              className={`block w-4 h-4 rounded-full bg-white transition-transform absolute top-1 ${
+                                config.abierto ? 'translate-x-5' : 'translate-x-1'
+                              }`}
+                            />
+                          </button>
+                          <span className="text-xs font-extrabold text-white">{dia.nombre}</span>
+                        </div>
+
+                        {config.abierto ? (
+                          <div className="flex items-center gap-2 flex-wrap flex-1 justify-end">
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-[11px] text-slate-400">De</span>
+                              <input
+                                type="time"
+                                value={config.desde}
+                                onChange={(e) => handleActualizarDia(dia.key, 'desde', e.target.value)}
+                                className="bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs text-white"
+                                required={config.abierto}
+                              />
+                            </div>
+
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-[11px] text-slate-400">a</span>
+                              <input
+                                type="time"
+                                value={config.hasta}
+                                onChange={(e) => handleActualizarDia(dia.key, 'hasta', e.target.value)}
+                                className={`bg-slate-900 border rounded-xl px-2.5 py-1.5 text-xs text-white ${
+                                  horarioInvalido ? 'border-rose-500 text-rose-300' : 'border-slate-700'
+                                }`}
+                                required={config.abierto}
+                              />
+                            </div>
+
+                            {idx === 0 && (
+                              <button
+                                type="button"
+                                onClick={() => handleCopiarHorarioALosDemas(dia.key)}
+                                title="Aplicar este mismo horario a todos los días abiertos"
+                                className={`px-2.5 py-1.5 border rounded-xl text-[11px] font-bold flex items-center gap-1 transition ${
+                                  horariosCopiados
+                                    ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300'
+                                    : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-indigo-300'
+                                }`}
+                              >
+                                <Copy className="w-3 h-3" />
+                                <span>{horariosCopiados ? '¡Aplicado!' : 'Aplicar a todos'}</span>
+                              </button>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-xs font-bold text-slate-500 px-3 py-1.5">Cerrado</span>
+                        )}
                       </div>
 
-                      {config.abierto ? (
-                        <div className="flex items-center gap-2 flex-wrap flex-1 justify-end">
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-[11px] text-slate-400">De</span>
-                            <input
-                              type="time"
-                              value={config.desde}
-                              onChange={(e) => handleActualizarDia(dia.key, 'desde', e.target.value)}
-                              className="bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs text-white"
-                              required={config.abierto}
-                            />
-                          </div>
-
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-[11px] text-slate-400">a</span>
-                            <input
-                              type="time"
-                              value={config.hasta}
-                              onChange={(e) => handleActualizarDia(dia.key, 'hasta', e.target.value)}
-                              className="bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs text-white"
-                              required={config.abierto}
-                            />
-                          </div>
-
-                          {idx === 0 && (
+                      {horarioInvalido && (
+                        <div className="flex items-center justify-between gap-2 flex-wrap pt-1.5 border-t border-rose-500/20 text-[11px] text-rose-300">
+                          <span className="flex items-center gap-1.5">
+                            <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                            El cierre ({config.hasta}) no puede ser anterior o igual a la apertura ({config.desde}).
+                          </span>
+                          {puedeSugerirPM && (
                             <button
                               type="button"
-                              onClick={() => handleCopiarHorarioALosDemas(dia.key)}
-                              title="Aplicar este mismo horario a todos los días abiertos"
-                              className={`px-2.5 py-1.5 border rounded-xl text-[11px] font-bold flex items-center gap-1 transition ${
-                                horariosCopiados
-                                  ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300'
-                                  : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-indigo-300'
-                              }`}
+                              onClick={() => handleActualizarDia(dia.key, 'hasta', sugerenciaPM)}
+                              className="px-2.5 py-1 bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 rounded-lg font-bold text-rose-200 transition"
                             >
-                              <Copy className="w-3 h-3" />
-                              <span>{horariosCopiados ? '¡Aplicado!' : 'Aplicar a todos'}</span>
+                              ¿Quisiste decir {sugerenciaPM} hs? Corregir
                             </button>
                           )}
                         </div>
-                      ) : (
-                        <span className="text-xs font-bold text-slate-500 px-3 py-1.5">Cerrado</span>
                       )}
                     </div>
                   )
