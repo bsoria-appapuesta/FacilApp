@@ -31,7 +31,8 @@ import {
   Sparkles,
   ArrowUp,
   ArrowDown,
-  RefreshCw
+  RefreshCw,
+  Copy
 } from 'lucide-react'
 
 import { 
@@ -49,6 +50,37 @@ const supabase = createClient(supabaseUrl, supabaseAnonKey)
 
 // CONFIGURACIÓN DE COBRO
 const PRECIO_SUSCRIPCION = 16400
+
+// CONFIGURACIÓN POR DÍA DE LA SEMANA
+interface HorarioDiaConfig {
+  abierto: boolean
+  desde: string
+  hasta: string
+}
+
+type HorariosDiasMap = Record<string, HorarioDiaConfig>
+
+const DIAS_SEMANA_CONFIG = [
+  { key: '1', nombre: 'Lunes' },
+  { key: '2', nombre: 'Martes' },
+  { key: '3', nombre: 'Miércoles' },
+  { key: '4', nombre: 'Jueves' },
+  { key: '5', nombre: 'Viernes' },
+  { key: '6', nombre: 'Sábado' },
+  { key: '0', nombre: 'Domingo' },
+]
+
+function crearHorariosDiasPorDefecto(desde = '09:00', hasta = '18:00'): HorariosDiasMap {
+  return {
+    '0': { abierto: false, desde, hasta },
+    '1': { abierto: true, desde, hasta },
+    '2': { abierto: true, desde, hasta },
+    '3': { abierto: true, desde, hasta },
+    '4': { abierto: true, desde, hasta },
+    '5': { abierto: true, desde, hasta },
+    '6': { abierto: true, desde, hasta },
+  }
+}
 
 // Normalización automática para que nunca falte el código de país
 function formatearNumeroWhatsApp(telefono: string): string {
@@ -94,6 +126,7 @@ export default function AdminPage() {
   const [horaApertura, setHoraApertura] = useState('09:00')
   const [horaCierre, setHoraCierre] = useState('18:00')
   const [intervaloMinutos, setIntervaloMinutos] = useState(30)
+  const [horariosDias, setHorariosDias] = useState<HorariosDiasMap>(() => crearHorariosDiasPorDefecto('09:00', '18:00'))
 
   const obtenerFechaLocal = () => {
     const d = new Date()
@@ -238,6 +271,48 @@ export default function AdminPage() {
     return lista
   }
 
+  function obtenerHorariosParaFecha(fechaStr: string): string[] {
+    if (!fechaStr) return []
+    const [y, m, d] = fechaStr.split('-').map(Number)
+    const diaSemana = String(new Date(y, m - 1, d).getDay())
+    const configDia = horariosDias[diaSemana]
+
+    if (configDia) {
+      if (!configDia.abierto) return []
+      return generarHorarios(configDia.desde || '09:00', configDia.hasta || '18:00', intervaloMinutos)
+    }
+
+    return generarHorarios(horaApertura, horaCierre, intervaloMinutos)
+  }
+
+  function handleActualizarDia(diaKey: string, campo: keyof HorarioDiaConfig, valor: string | boolean) {
+    setHorariosDias(prev => ({
+      ...prev,
+      [diaKey]: {
+        ...prev[diaKey],
+        [campo]: valor
+      }
+    }))
+  }
+
+  function handleCopiarHorarioALosDemas(diaOrigenKey: string) {
+    const origen = horariosDias[diaOrigenKey]
+    if (!origen) return
+    setHorariosDias(prev => {
+      const nuevo: HorariosDiasMap = { ...prev }
+      Object.keys(nuevo).forEach(k => {
+        if (nuevo[k].abierto) {
+          nuevo[k] = {
+            ...nuevo[k],
+            desde: origen.desde,
+            hasta: origen.hasta
+          }
+        }
+      })
+      return nuevo
+    })
+  }
+
   const obtenerDiasSemanaAdmin = () => {
     const base = new Date()
     base.setDate(base.getDate() + offsetDiasSemana)
@@ -286,6 +361,7 @@ export default function AdminPage() {
     if (!negData) {
       const slugSugerido = `local-${user.id.slice(0, 6)}`
       const fechaExpiracion = new Date(Date.now() + 10 * 24 * 60 * 60 * 1000).toISOString()
+      const horariosDefault = crearHorariosDiasPorDefecto('09:00', '18:00')
 
       const { data: nuevoNegocio, error: errCrear } = await supabase
         .from('negocios')
@@ -300,6 +376,7 @@ export default function AdminPage() {
             hora_apertura: '09:00',
             hora_cierre: '18:00',
             intervalo_minutos: 30,
+            horarios_dias: horariosDefault,
             tipo_fuente: 'Plus Jakarta Sans',
             tamano_fuente: 'mediano',
             redes_sociales: [],
@@ -351,9 +428,28 @@ export default function AdminPage() {
     setWhatsapp(negData.whatsapp || '')
     setLogoUrl(negData.logo_url || '')
 
-    setHoraApertura(negData.hora_apertura || '09:00')
-    setHoraCierre(negData.hora_cierre || '18:00')
+    const ap = negData.hora_apertura || '09:00'
+    const ci = negData.hora_cierre || '18:00'
+    setHoraApertura(ap)
+    setHoraCierre(ci)
     setIntervaloMinutos(negData.intervalo_minutos || 30)
+
+    if (negData.horarios_dias && typeof negData.horarios_dias === 'object') {
+      const base = crearHorariosDiasPorDefecto(ap, ci)
+      const combinado: HorariosDiasMap = { ...base }
+      Object.keys(base).forEach(k => {
+        if (negData.horarios_dias[k]) {
+          combinado[k] = {
+            abierto: Boolean(negData.horarios_dias[k].abierto),
+            desde: negData.horarios_dias[k].desde || ap,
+            hasta: negData.horarios_dias[k].hasta || ci
+          }
+        }
+      })
+      setHorariosDias(combinado)
+    } else {
+      setHorariosDias(crearHorariosDiasPorDefecto(ap, ci))
+    }
 
     setTipoFuente(negData.tipo_fuente || 'Plus Jakarta Sans')
     setTamanoFuente(negData.tamano_fuente || 'mediano')
@@ -755,6 +851,16 @@ export default function AdminPage() {
     e.preventDefault()
     if (!negocio) return
 
+    const diasAbiertos = Object.values(horariosDias).filter(d => d.abierto)
+    if (diasAbiertos.length === 0) {
+      alert('Debés dejar al menos un día abierto para recibir turnos.')
+      return
+    }
+
+    const primerDiaActivo = DIAS_SEMANA_CONFIG.find(d => horariosDias[d.key]?.abierto)
+    const aperturaRespaldo = primerDiaActivo ? horariosDias[primerDiaActivo.key].desde : horaApertura
+    const cierreRespaldo = primerDiaActivo ? horariosDias[primerDiaActivo.key].hasta : horaCierre
+
     setCargando(true)
     const slugLimpio = slug.trim().toLowerCase().replace(/[^a-z0-9-]/g, '-')
 
@@ -767,9 +873,10 @@ export default function AdminPage() {
         descripcion,
         whatsapp,
         logo_url: logoUrl,
-        hora_apertura: horaApertura,
-        hora_cierre: horaCierre,
+        hora_apertura: aperturaRespaldo,
+        hora_cierre: cierreRespaldo,
         intervalo_minutos: parseInt(String(intervaloMinutos)),
+        horarios_dias: horariosDias,
         tipo_fuente: tipoFuente,
         tamano_fuente: tamanoFuente,
         redes_sociales: redes,
@@ -862,7 +969,8 @@ export default function AdminPage() {
     )
   }
 
-  const horariosDisponibles = generarHorarios(horaApertura, horaCierre, intervaloMinutos)
+  const horariosDisponiblesManual = obtenerHorariosParaFecha(manualFecha)
+  const horariosDisponiblesEdit = obtenerHorariosParaFecha(editFecha)
 
   const turnosPendientes = turnos.filter(t => t.estado === 'pendiente')
   const turnosConfirmados = turnos.filter(t => t.estado === 'confirmado')
@@ -1209,7 +1317,10 @@ export default function AdminPage() {
                         type="date"
                         min={fechaHoy}
                         value={editFecha}
-                        onChange={(e) => setEditFecha(e.target.value)}
+                        onChange={(e) => {
+                          setEditFecha(e.target.value)
+                          setEditHora('')
+                        }}
                         className="w-full bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-xs text-white"
                         required
                       />
@@ -1223,8 +1334,10 @@ export default function AdminPage() {
                         className="w-full bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-xs text-white"
                         required
                       >
-                        <option value="">Elegir horario</option>
-                        {horariosDisponibles.map((h) => (
+                        <option value="">
+                          {horariosDisponiblesEdit.length === 0 ? 'Día cerrado' : 'Elegir horario'}
+                        </option>
+                        {horariosDisponiblesEdit.map((h) => (
                           <option key={h} value={h}>{h} hs</option>
                         ))}
                       </select>
@@ -1296,7 +1409,10 @@ export default function AdminPage() {
                       type="date"
                       min={fechaHoy}
                       value={manualFecha}
-                      onChange={(e) => setManualFecha(e.target.value)}
+                      onChange={(e) => {
+                        setManualFecha(e.target.value)
+                        setManualHora('')
+                      }}
                       className="w-full bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-xs text-white"
                       required
                     />
@@ -1307,8 +1423,10 @@ export default function AdminPage() {
                       className="w-full bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-xs text-white"
                       required
                     >
-                      <option value="">Seleccionar hora</option>
-                      {horariosDisponibles.map((h) => (
+                      <option value="">
+                        {horariosDisponiblesManual.length === 0 ? 'Día cerrado' : 'Seleccionar hora'}
+                      </option>
+                      {horariosDisponiblesManual.map((h) => (
                         <option key={h} value={h}>{h} hs</option>
                       ))}
                     </select>
@@ -1525,47 +1643,103 @@ export default function AdminPage() {
         {tab === 'horarios_catalogo' && (
           <form onSubmit={handleGuardarConfiguracion} className="space-y-6">
             <div className="bg-slate-900 p-6 rounded-3xl border border-slate-800 space-y-4 shadow-xl">
-              <div>
-                <h2 className="text-lg font-black text-white flex items-center gap-2">
-                  <Clock className="w-5 h-5 text-indigo-400" />
-                  Horarios de Atención
-                </h2>
-                <p className="text-xs text-slate-400">Definí las horas de apertura y el intervalo entre turnos</p>
-              </div>
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <div>
+                  <h2 className="text-lg font-black text-white flex items-center gap-2">
+                    <Clock className="w-5 h-5 text-indigo-400" />
+                    Días y Horarios de Atención
+                  </h2>
+                  <p className="text-xs text-slate-400">Activá cada día y definí su horario de apertura y cierre</p>
+                </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-950 p-4 rounded-2xl border border-slate-800">
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-400 mb-1">Desde</label>
-                  <input
-                    type="time"
-                    value={horaApertura}
-                    onChange={(e) => setHoraApertura(e.target.value)}
-                    className="w-full bg-slate-900 border border-slate-700 rounded-xl p-2.5 text-xs text-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-400 mb-1">Hasta</label>
-                  <input
-                    type="time"
-                    value={horaCierre}
-                    onChange={(e) => setHoraCierre(e.target.value)}
-                    className="w-full bg-slate-900 border border-slate-700 rounded-xl p-2.5 text-xs text-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-400 mb-1">Turnos cada</label>
+                <div className="flex items-center gap-2 bg-slate-950 px-3 py-2 rounded-xl border border-slate-800">
+                  <label className="text-[11px] font-bold text-slate-400 shrink-0">Turnos cada:</label>
                   <select
                     value={intervaloMinutos}
                     onChange={(e) => setIntervaloMinutos(Number(e.target.value))}
-                    className="w-full bg-slate-900 border border-slate-700 rounded-xl p-2.5 text-xs text-white"
+                    className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs text-white"
                   >
-                    <option value={15}>Cada 15 min</option>
-                    <option value={20}>Cada 20 min</option>
-                    <option value={30}>Cada 30 min</option>
-                    <option value={45}>Cada 45 min</option>
-                    <option value={60}>Cada 60 min</option>
+                    <option value={15}>15 min</option>
+                    <option value={20}>20 min</option>
+                    <option value={30}>30 min</option>
+                    <option value={45}>45 min</option>
+                    <option value={60}>60 min</option>
                   </select>
                 </div>
+              </div>
+
+              <div className="space-y-2">
+                {DIAS_SEMANA_CONFIG.map((dia, idx) => {
+                  const config = horariosDias[dia.key] || { abierto: false, desde: '09:00', hasta: '18:00' }
+                  return (
+                    <div
+                      key={dia.key}
+                      className={`p-3 rounded-2xl border transition flex items-center justify-between gap-3 flex-wrap ${
+                        config.abierto
+                          ? 'bg-slate-950 border-slate-800'
+                          : 'bg-slate-950/40 border-slate-800/50 opacity-60'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-[130px]">
+                        <button
+                          type="button"
+                          onClick={() => handleActualizarDia(dia.key, 'abierto', !config.abierto)}
+                          className={`w-10 h-6 rounded-full transition relative shrink-0 ${
+                            config.abierto ? 'bg-indigo-600' : 'bg-slate-700'
+                          }`}
+                          aria-label={`Alternar ${dia.nombre}`}
+                        >
+                          <span
+                            className={`block w-4 h-4 rounded-full bg-white transition-transform absolute top-1 ${
+                              config.abierto ? 'translate-x-5' : 'translate-x-1'
+                            }`}
+                          />
+                        </button>
+                        <span className="text-xs font-extrabold text-white">{dia.nombre}</span>
+                      </div>
+
+                      {config.abierto ? (
+                        <div className="flex items-center gap-2 flex-wrap flex-1 justify-end">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[11px] text-slate-400">De</span>
+                            <input
+                              type="time"
+                              value={config.desde}
+                              onChange={(e) => handleActualizarDia(dia.key, 'desde', e.target.value)}
+                              className="bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs text-white"
+                              required={config.abierto}
+                            />
+                          </div>
+
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[11px] text-slate-400">a</span>
+                            <input
+                              type="time"
+                              value={config.hasta}
+                              onChange={(e) => handleActualizarDia(dia.key, 'hasta', e.target.value)}
+                              className="bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs text-white"
+                              required={config.abierto}
+                            />
+                          </div>
+
+                          {idx === 0 && (
+                            <button
+                              type="button"
+                              onClick={() => handleCopiarHorarioALosDemas(dia.key)}
+                              title="Aplicar este mismo horario a todos los días abiertos"
+                              className="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-indigo-300 rounded-xl text-[11px] font-bold flex items-center gap-1 transition"
+                            >
+                              <Copy className="w-3 h-3" />
+                              <span className="hidden sm:inline">Copiar a activos</span>
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-xs font-bold text-slate-500 px-3 py-1.5">Cerrado</span>
+                      )}
+                    </div>
+                  )
+                })}
               </div>
             </div>
 

@@ -90,6 +90,50 @@ export default function PaginaNegocioDinamica() {
   const [mesActual, setMesActual] = useState(new Date().getMonth())
   const [anioActual, setAnioActual] = useState(new Date().getFullYear())
 
+  const esDiaAbierto = (fechaStr: string, negData = negocio): boolean => {
+    if (!fechaStr) return false
+    const [y, m, d] = fechaStr.split('-').map(Number)
+    const diaSemana = String(new Date(y, m - 1, d).getDay())
+    const horariosDias = negData?.horarios_dias
+
+    if (horariosDias && typeof horariosDias === 'object' && horariosDias[diaSemana]) {
+      return Boolean(horariosDias[diaSemana].abierto)
+    }
+
+    return true
+  }
+
+  const obtenerHorariosParaFecha = (fechaStr: string, negData = negocio): string[] => {
+    if (!fechaStr || !negData) return []
+    const [y, m, d] = fechaStr.split('-').map(Number)
+    const diaSemana = String(new Date(y, m - 1, d).getDay())
+    const intervalo = negData.intervalo_minutos || 30
+    const horariosDias = negData.horarios_dias
+
+    if (horariosDias && typeof horariosDias === 'object' && horariosDias[diaSemana]) {
+      const configDia = horariosDias[diaSemana]
+      if (!configDia.abierto) return []
+      return generarHorarios(configDia.desde || '09:00', configDia.hasta || '18:00', intervalo)
+    }
+
+    const apertura = negData.hora_apertura || '09:00'
+    const cierre = negData.hora_cierre || '18:00'
+    return generarHorarios(apertura, cierre, intervalo)
+  }
+
+  const buscarPrimerDiaAbierto = (negData: any): string => {
+    const base = new Date()
+    for (let i = 0; i < 60; i++) {
+      const d = new Date(base)
+      d.setDate(base.getDate() + i)
+      const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+      if (esDiaAbierto(iso, negData)) {
+        return iso
+      }
+    }
+    return fechaHoy
+  }
+
   useEffect(() => {
     if (slugParam) {
       cargarPerfil()
@@ -98,7 +142,12 @@ export default function PaginaNegocioDinamica() {
 
   useEffect(() => {
     if (fecha && negocio) {
-      cargarTurnosOcupados(fecha)
+      setHorariosDisponibles(obtenerHorariosParaFecha(fecha, negocio))
+      if (esDiaAbierto(fecha, negocio)) {
+        cargarTurnosOcupados(fecha)
+      } else {
+        setHorasOcupadas([])
+      }
     }
   }, [fecha, negocio])
 
@@ -124,7 +173,7 @@ export default function PaginaNegocioDinamica() {
       .from('negocios')
       .select(`
         id, user_id, nombre, slug, ubicacion, descripcion, whatsapp, logo_url,
-        hora_apertura, hora_cierre, intervalo_minutos,
+        hora_apertura, hora_cierre, intervalo_minutos, horarios_dias,
         tipo_fuente, tamano_fuente, redes_sociales, estilo_redes, color_redes,
         color_principal, color_fondo, color_carta, color_texto,
         tipo_fondo, fondo_degradado, fondo_imagen_url, fondo_carta_url,
@@ -155,12 +204,14 @@ export default function PaginaNegocioDinamica() {
       setSuspendido(false)
     }
 
-    setNegocio(negData)
+    const primerDiaValido = buscarPrimerDiaAbierto(negData)
+    const [yP, mP] = primerDiaValido.split('-').map(Number)
+    setMesActual(mP - 1)
+    setAnioActual(yP)
+    setFecha(primerDiaValido)
 
-    const apertura = negData.hora_apertura || '09:00'
-    const cierre = negData.hora_cierre || '18:00'
-    const intervalo = negData.intervalo_minutos || 30
-    setHorariosDisponibles(generarHorarios(apertura, cierre, intervalo))
+    setNegocio(negData)
+    setHorariosDisponibles(obtenerHorariosParaFecha(primerDiaValido, negData))
 
     const { data: servData } = await supabase
       .from('servicios')
@@ -256,6 +307,11 @@ export default function PaginaNegocioDinamica() {
 
     if (fecha < fechaHoy) {
       alert('No podés seleccionar una fecha anterior a la de hoy.')
+      return
+    }
+
+    if (!esDiaAbierto(fecha)) {
+      alert('El local se encuentra cerrado en la fecha seleccionada. Por favor elegí otro día.')
       return
     }
 
@@ -754,19 +810,22 @@ export default function PaginaNegocioDinamica() {
                           const dia = i + 1
                           const fechaStr = `${anioActual}-${String(mesActual + 1).padStart(2, '0')}-${String(dia).padStart(2, '0')}`
                           const esPasado = fechaStr < fechaHoy
+                          const cerrado = !esDiaAbierto(fechaStr)
+                          const noDisponible = esPasado || cerrado
                           const esSeleccionado = fecha === fechaStr
 
                           return (
                             <button
                               key={dia}
                               type="button"
-                              disabled={esPasado}
+                              disabled={noDisponible}
+                              title={cerrado && !esPasado ? 'Cerrado' : undefined}
                               onClick={() => {
                                 setFecha(fechaStr)
                                 setHora('')
                               }}
                               className={`p-1.5 text-xs font-bold rounded-xl transition ${
-                                esPasado 
+                                noDisponible 
                                   ? 'text-slate-300 line-through cursor-not-allowed' 
                                   : esSeleccionado 
                                     ? 'bg-rose-500 text-white shadow' 
@@ -784,7 +843,11 @@ export default function PaginaNegocioDinamica() {
                       Horarios Disponibles para {fecha}
                     </label>
 
-                    {cargandoHorarios ? (
+                    {!esDiaAbierto(fecha) ? (
+                      <div className="p-3 bg-white border border-slate-200 rounded-xl text-center">
+                        <p className="text-xs font-bold text-slate-500">El local permanece cerrado este día.</p>
+                      </div>
+                    ) : cargandoHorarios ? (
                       <p className="text-xs text-center py-3 opacity-80" style={{ color: colorTexto }}>Consultando horarios...</p>
                     ) : (
                       <div className="grid grid-cols-4 gap-1.5 max-h-36 overflow-y-auto p-1 bg-white border border-slate-200 rounded-xl">
