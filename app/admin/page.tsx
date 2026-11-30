@@ -51,11 +51,14 @@ const supabase = createClient(supabaseUrl, supabaseAnonKey)
 // CONFIGURACIÓN DE COBRO
 const PRECIO_SUSCRIPCION = 16400
 
-// CONFIGURACIÓN POR DÍA DE LA SEMANA
+// CONFIGURACIÓN POR DÍA DE LA SEMANA (SOPORTA HORARIO CORRIDO Y CORTADO)
 interface HorarioDiaConfig {
   abierto: boolean
   desde: string
   hasta: string
+  cortado?: boolean
+  desde2?: string
+  hasta2?: string
 }
 
 type HorariosDiasMap = Record<string, HorarioDiaConfig>
@@ -72,13 +75,13 @@ const DIAS_SEMANA_CONFIG = [
 
 function crearHorariosDiasPorDefecto(desde = '09:00', hasta = '18:00'): HorariosDiasMap {
   return {
-    '0': { abierto: false, desde, hasta },
-    '1': { abierto: true, desde, hasta },
-    '2': { abierto: true, desde, hasta },
-    '3': { abierto: true, desde, hasta },
-    '4': { abierto: true, desde, hasta },
-    '5': { abierto: true, desde, hasta },
-    '6': { abierto: true, desde, hasta },
+    '0': { abierto: false, desde, hasta, cortado: false, desde2: '16:00', hasta2: '20:00' },
+    '1': { abierto: true, desde, hasta, cortado: false, desde2: '16:00', hasta2: '20:00' },
+    '2': { abierto: true, desde, hasta, cortado: false, desde2: '16:00', hasta2: '20:00' },
+    '3': { abierto: true, desde, hasta, cortado: false, desde2: '16:00', hasta2: '20:00' },
+    '4': { abierto: true, desde, hasta, cortado: false, desde2: '16:00', hasta2: '20:00' },
+    '5': { abierto: true, desde, hasta, cortado: false, desde2: '16:00', hasta2: '20:00' },
+    '6': { abierto: true, desde, hasta, cortado: false, desde2: '16:00', hasta2: '20:00' },
   }
 }
 
@@ -86,6 +89,16 @@ function horaAMinutos(horaStr: string): number {
   if (!horaStr || !horaStr.includes(':')) return 0
   const [h, m] = horaStr.split(':').map(Number)
   return (h || 0) * 60 + (m || 0)
+}
+
+function sugerirHoraPM(desdeStr: string, hastaStr: string): string {
+  if (!hastaStr || !hastaStr.includes(':')) return ''
+  const minDesde = horaAMinutos(desdeStr)
+  const [hHasta, mHasta] = hastaStr.split(':').map(Number)
+  if (hHasta >= 1 && hHasta <= 11 && (hHasta + 12) * 60 + mHasta > minDesde) {
+    return `${String(hHasta + 12).padStart(2, '0')}:${String(mHasta).padStart(2, '0')}`
+  }
+  return ''
 }
 
 // Normalización automática para que nunca falte el código de país
@@ -150,6 +163,12 @@ export default function AdminPage() {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
   }
 
+  const extraerHoraLocalDeISO = (isoStr: string) => {
+    if (!isoStr) return ''
+    const d = new Date(isoStr)
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  }
+
   // Calendario Semanal / Diario de Turnos
   const [fechaTurnosFiltro, setFechaTurnosFiltro] = useState(fechaHoy)
   const [offsetDiasSemana, setOffsetDiasSemana] = useState(0)
@@ -204,7 +223,7 @@ export default function AdminPage() {
   const [redUsuario, setRedUsuario] = useState('')
   const [redUrl, setRedUrl] = useState('')
 
-  // NUEVOS AJUSTES PARA REDES
+  // AJUSTES PARA REDES
   const [estiloRedes, setEstiloRedes] = useState<'tarjetas' | 'solo_iconos'>('tarjetas')
   const [textoIconosRedes, setTextoIconosRedes] = useState<'ninguno' | 'nombre' | 'usuario'>('ninguno')
   const [colorRedes, setColorRedes] = useState('#ffffff')
@@ -262,6 +281,7 @@ export default function AdminPage() {
   }
 
   function generarHorarios(desde: string, hasta: string, paso: number): string[] {
+    if (!desde || !hasta || !desde.includes(':') || !hasta.includes(':')) return []
     const lista: string[] = []
     const [hInicio, mInicio] = desde.split(':').map(Number)
     const [hFin, mFin] = hasta.split(':').map(Number)
@@ -269,7 +289,8 @@ export default function AdminPage() {
     let actualMin = hInicio * 60 + mInicio
     const limiteMin = hFin * 60 + mFin
 
-    while (actualMin <= limiteMin) {
+    // Se usa < para no ofrecer un turno a la hora exacta en que el local cierra
+    while (actualMin < limiteMin) {
       const h = Math.floor(actualMin / 60)
       const m = actualMin % 60
       lista.push(`${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`)
@@ -278,18 +299,37 @@ export default function AdminPage() {
     return lista
   }
 
-  function obtenerHorariosParaFecha(fechaStr: string): string[] {
+  function obtenerHorariosParaFecha(fechaStr: string, excluirTurnoId?: string): string[] {
     if (!fechaStr) return []
     const [y, m, d] = fechaStr.split('-').map(Number)
     const diaSemana = String(new Date(y, m - 1, d).getDay())
     const configDia = horariosDias[diaSemana]
 
+    let slots: string[] = []
+
     if (configDia) {
       if (!configDia.abierto) return []
-      return generarHorarios(configDia.desde || '09:00', configDia.hasta || '18:00', intervaloMinutos)
+      const bloque1 = generarHorarios(configDia.desde || '09:00', configDia.hasta || '18:00', intervaloMinutos)
+      const bloque2 = configDia.cortado
+        ? generarHorarios(configDia.desde2 || '16:00', configDia.hasta2 || '20:00', intervaloMinutos)
+        : []
+      slots = Array.from(new Set([...bloque1, ...bloque2]))
+    } else {
+      slots = generarHorarios(horaApertura, horaCierre, intervaloMinutos)
     }
 
-    return generarHorarios(horaApertura, horaCierre, intervaloMinutos)
+    // Filtrar horarios que ya estén ocupados ese día por turnos pendientes o confirmados
+    const horasOcupadas = new Set(
+      turnos
+        .filter(t => 
+          t.id !== excluirTurnoId &&
+          t.estado !== 'cancelado' &&
+          extraerFechaLocalDeISO(t.fecha_hora) === fechaStr
+        )
+        .map(t => extraerHoraLocalDeISO(t.fecha_hora))
+    )
+
+    return slots.filter(h => !horasOcupadas.has(h))
   }
 
   function handleActualizarDia(diaKey: string, campo: keyof HorarioDiaConfig, valor: string | boolean) {
@@ -305,10 +345,24 @@ export default function AdminPage() {
   function handleCopiarHorarioALosDemas(diaOrigenKey: string) {
     const origen = horariosDias[diaOrigenKey]
     if (!origen) return
+
     if (horaAMinutos(origen.hasta) <= horaAMinutos(origen.desde)) {
-      alert('Corregí primero el horario del Lunes: la hora de cierre debe ser posterior a la de apertura.')
+      alert('Corregí primero el horario de origen: la hora de cierre debe ser posterior a la de apertura.')
       return
     }
+    if (origen.cortado) {
+      const d2 = origen.desde2 || '16:00'
+      const h2 = origen.hasta2 || '20:00'
+      if (horaAMinutos(d2) < horaAMinutos(origen.hasta)) {
+        alert('El turno tarde no puede empezar antes de que cierre el turno mañana.')
+        return
+      }
+      if (horaAMinutos(h2) <= horaAMinutos(d2)) {
+        alert('El cierre del turno tarde debe ser posterior a su apertura.')
+        return
+      }
+    }
+
     setHorariosDias(prev => {
       const nuevo: HorariosDiasMap = { ...prev }
       Object.keys(nuevo).forEach(k => {
@@ -316,7 +370,10 @@ export default function AdminPage() {
           nuevo[k] = {
             ...nuevo[k],
             desde: origen.desde,
-            hasta: origen.hasta
+            hasta: origen.hasta,
+            cortado: Boolean(origen.cortado),
+            desde2: origen.desde2 || '16:00',
+            hasta2: origen.hasta2 || '20:00',
           }
         }
       })
@@ -455,7 +512,10 @@ export default function AdminPage() {
           combinado[k] = {
             abierto: Boolean(negData.horarios_dias[k].abierto),
             desde: negData.horarios_dias[k].desde || ap,
-            hasta: negData.horarios_dias[k].hasta || ci
+            hasta: negData.horarios_dias[k].hasta || ci,
+            cortado: Boolean(negData.horarios_dias[k].cortado),
+            desde2: negData.horarios_dias[k].desde2 || '16:00',
+            hasta2: negData.horarios_dias[k].hasta2 || '20:00',
           }
         }
       })
@@ -482,7 +542,12 @@ export default function AdminPage() {
     setTipoFondo(negData.tipo_fondo || 'color')
     setFondoImagenUrl(negData.fondo_imagen_url || '')
     setFondoCartaUrl(negData.fondo_carta_url || '')
-    setGaleria(negData.galeria_detallada || [])
+    
+    const galeriaCargada = Array.isArray(negData.galeria_detallada) ? negData.galeria_detallada : []
+    setGaleria(galeriaCargada)
+    if (typeof negData.mostrar_precios_catalogo === 'boolean') {
+      setMostrarPreciosCatalogo(negData.mostrar_precios_catalogo)
+    }
 
     const { data: turnosData } = await supabase
       .from('turnos')
@@ -504,7 +569,7 @@ export default function AdminPage() {
 
     if (servData) {
       setServicios(servData)
-      if (servData.length > 0) setManualServicioId(servData[0].id)
+      if (servData.length > 0 && !manualServicioId) setManualServicioId(servData[0].id)
     }
 
     setVerificandoSesion(false)
@@ -690,7 +755,18 @@ export default function AdminPage() {
       return
     }
 
+    const precioNum = parseFloat(precioServicio)
     const duracionNum = parseInt(duracionServicio || '30')
+
+    if (isNaN(precioNum) || precioNum < 0) {
+      alert('Ingresá un precio válido.')
+      return
+    }
+    if (isNaN(duracionNum) || duracionNum <= 0) {
+      alert('La duración debe ser mayor a 0 minutos.')
+      return
+    }
+
     if (duracionNum > intervaloMinutos) {
       const continuar = confirm(
         `⚠️ Atención: Este servicio dura ${duracionNum} min y tus turnos están configurados cada ${intervaloMinutos} min.\n\nEsto puede hacer que se superponga con el turno siguiente.\n\n¿Querés guardarlo de todas formas?`
@@ -703,7 +779,7 @@ export default function AdminPage() {
       const { error } = await supabase.from('servicios')
         .update({
           nombre: nomServicio,
-          precio: parseFloat(precioServicio),
+          precio: precioNum,
           duracion_minutos: duracionNum
         })
         .eq('id', servicioEditandoId)
@@ -720,7 +796,7 @@ export default function AdminPage() {
         {
           negocio_id: negocio.id,
           nombre: nomServicio,
-          precio: parseFloat(precioServicio),
+          precio: precioNum,
           duracion_minutos: duracionNum,
           activo: true
         }
@@ -878,20 +954,50 @@ export default function AdminPage() {
       return
     }
 
-    // Validar que ningún día abierto tenga hora de cierre anterior o igual a la apertura
+    // Validar bloques horarios (corrido y cortado)
     for (const dia of DIAS_SEMANA_CONFIG) {
       const cfg = horariosDias[dia.key]
-      if (cfg?.abierto && horaAMinutos(cfg.hasta) <= horaAMinutos(cfg.desde)) {
+      if (!cfg?.abierto) continue
+
+      if (horaAMinutos(cfg.hasta) <= horaAMinutos(cfg.desde)) {
         alert(
-          `⚠️ Error en el horario del ${dia.nombre}: la hora de cierre (${cfg.hasta}) no puede ser anterior o igual a la apertura (${cfg.desde}).\n\nRecordá usar formato de 24 hs (ej. 19:00 para las 7 de la tarde).`
+          `⚠️ Error en el horario del ${dia.nombre} (Turno 1): la hora de cierre (${cfg.hasta}) no puede ser anterior o igual a la apertura (${cfg.desde}).\n\nRecordá usar formato de 24 hs (ej. 13:00 o 19:00).`
         )
         return
+      }
+
+      if (cfg.cortado) {
+        const d2 = cfg.desde2 || '16:00'
+        const h2 = cfg.hasta2 || '20:00'
+
+        if (horaAMinutos(d2) < horaAMinutos(cfg.hasta)) {
+          alert(
+            `⚠️ Error en el horario cortado del ${dia.nombre}: el turno tarde (${d2}) no puede empezar antes de que cierre el turno mañana (${cfg.hasta}).`
+          )
+          return
+        }
+
+        if (horaAMinutos(h2) <= horaAMinutos(d2)) {
+          alert(
+            `⚠️ Error en el horario del ${dia.nombre} (Turno tarde): la hora de cierre (${h2}) no puede ser anterior o igual a la apertura (${d2}).\n\nRecordá usar formato de 24 hs (ej. 20:00 para las 8 de la noche).`
+          )
+          return
+        }
       }
     }
 
     const primerDiaActivo = DIAS_SEMANA_CONFIG.find(d => horariosDias[d.key]?.abierto)
-    const aperturaRespaldo = primerDiaActivo ? horariosDias[primerDiaActivo.key].desde : horaApertura
-    const cierreRespaldo = primerDiaActivo ? horariosDias[primerDiaActivo.key].hasta : horaCierre
+    const cfgPrimerDia = primerDiaActivo ? horariosDias[primerDiaActivo.key] : null
+    const aperturaRespaldo = cfgPrimerDia ? cfgPrimerDia.desde : horaApertura
+    const cierreRespaldo = cfgPrimerDia
+      ? (cfgPrimerDia.cortado ? (cfgPrimerDia.hasta2 || cfgPrimerDia.hasta) : cfgPrimerDia.hasta)
+      : horaCierre
+
+    // Sincronizar la visibilidad global del precio dentro de cada ítem del catálogo
+    const galeriaActualizada = galeria.map(item => ({
+      ...item,
+      mostrar_precio: mostrarPreciosCatalogo ? (item.mostrar_precio !== false) : false
+    }))
 
     setCargando(true)
     const slugLimpio = slug.trim().toLowerCase().replace(/[^a-z0-9-]/g, '-')
@@ -922,7 +1028,7 @@ export default function AdminPage() {
         tipo_fondo: tipoFondo,
         fondo_imagen_url: fondoImagenUrl,
         fondo_carta_url: fondoCartaUrl,
-        galeria_detallada: galeria
+        galeria_detallada: galeriaActualizada
       })
       .eq('id', negocio.id)
 
@@ -1002,7 +1108,7 @@ export default function AdminPage() {
   }
 
   const horariosDisponiblesManual = obtenerHorariosParaFecha(manualFecha)
-  const horariosDisponiblesEdit = obtenerHorariosParaFecha(editFecha)
+  const horariosDisponiblesEdit = obtenerHorariosParaFecha(editFecha, turnoAEditar?.id)
 
   const duracionIngresadaNum = parseInt(duracionServicio || '0')
   const haySuperposicionEnFormServicio = duracionIngresadaNum > intervaloMinutos
@@ -1112,8 +1218,8 @@ export default function AdminPage() {
         </div>
       </header>
 
-      {/* CONTENIDO CENTRAL (CON MARGEN INFERIOR EXTRA PARA NO SUPERPONERSE CON EL MENÚ) */}
-<main className="flex-1 w-full mx-auto p-4 sm:p-8 max-w-6xl" style={{ paddingBottom: '140px' }}>
+      {/* CONTENIDO CENTRAL */}
+      <main className="flex-1 w-full mx-auto p-4 sm:p-8 max-w-6xl" style={{ paddingBottom: '140px' }}>
           
         {/* PESTAÑA 1: TURNOS */}
         {tab === 'turnos' && (
@@ -1371,7 +1477,7 @@ export default function AdminPage() {
                         required
                       >
                         <option value="">
-                          {horariosDisponiblesEdit.length === 0 ? 'Día cerrado' : 'Elegir horario'}
+                          {horariosDisponiblesEdit.length === 0 ? 'Sin horarios disponibles' : 'Elegir horario'}
                         </option>
                         {horariosDisponiblesEdit.map((h) => (
                           <option key={h} value={h}>{h} hs</option>
@@ -1460,7 +1566,7 @@ export default function AdminPage() {
                       required
                     >
                       <option value="">
-                        {horariosDisponiblesManual.length === 0 ? 'Día cerrado' : 'Seleccionar hora'}
+                        {horariosDisponiblesManual.length === 0 ? 'Sin horarios disponibles' : 'Seleccionar hora'}
                       </option>
                       {horariosDisponiblesManual.map((h) => (
                         <option key={h} value={h}>{h} hs</option>
@@ -1552,8 +1658,7 @@ export default function AdminPage() {
                             onClick={() => {
                               setTurnoAEditar(t)
                               setEditFecha(extraerFechaLocalDeISO(t.fecha_hora))
-                              const horaMin = new Date(t.fecha_hora)
-                              setEditHora(`${String(horaMin.getHours()).padStart(2, '0')}:${String(horaMin.getMinutes()).padStart(2, '0')}`)
+                              setEditHora(extraerHoraLocalDeISO(t.fecha_hora))
                               setEditServicioId(t.servicio_id)
                             }}
                             className="p-2 bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-400 rounded-xl border border-indigo-500/30 transition text-xs font-bold flex items-center gap-1"
@@ -1614,6 +1719,7 @@ export default function AdminPage() {
                 />
                 <input
                   type="number"
+                  min="0"
                   placeholder="Precio ($)"
                   value={precioServicio}
                   onChange={(e) => setPrecioServicio(e.target.value)}
@@ -1622,6 +1728,7 @@ export default function AdminPage() {
                 />
                 <input
                   type="number"
+                  min="5"
                   placeholder="Duración (minutos)"
                   value={duracionServicio}
                   onChange={(e) => setDuracionServicio(e.target.value)}
@@ -1697,7 +1804,7 @@ export default function AdminPage() {
           </div>
         )}
 
-        {/* PESTAÑA 3: HORARIOS */}
+        {/* PESTAÑA 3: HORARIOS (CON SOPORTE PARA HORARIO CORRIDO O CORTADO) */}
         {tab === 'horarios' && (
           <form onSubmit={handleGuardarConfiguracion} className="space-y-6">
             <div className="bg-slate-900 p-6 rounded-3xl border border-slate-800 space-y-4 shadow-xl">
@@ -1707,7 +1814,9 @@ export default function AdminPage() {
                     <Clock className="w-5 h-5 text-indigo-400" />
                     Días y Horarios de Atención
                   </h2>
-                  <p className="text-xs text-slate-400">Activá cada día y definí su horario de apertura y cierre (formato 24 hs)</p>
+                  <p className="text-xs text-slate-400">
+                    Activá cada día y elegí horario corrido o cortado (mañana y tarde) en formato 24 hs
+                  </p>
                 </div>
 
                 <div className="flex items-center gap-2 bg-slate-950 px-3 py-2 rounded-xl border border-slate-800">
@@ -1735,29 +1844,44 @@ export default function AdminPage() {
                 </div>
               )}
 
-              <div className="space-y-2">
+              <div className="space-y-2.5">
                 {DIAS_SEMANA_CONFIG.map((dia, idx) => {
-                  const config = horariosDias[dia.key] || { abierto: false, desde: '09:00', hasta: '18:00' }
+                  const config = horariosDias[dia.key] || {
+                    abierto: false,
+                    desde: '09:00',
+                    hasta: '18:00',
+                    cortado: false,
+                    desde2: '16:00',
+                    hasta2: '20:00'
+                  }
+
                   const minDesde = horaAMinutos(config.desde)
                   const minHasta = horaAMinutos(config.hasta)
-                  const horarioInvalido = config.abierto && minHasta <= minDesde
+                  const turno1Invalido = config.abierto && minHasta <= minDesde
+                  const sugerenciaPM1 = turno1Invalido ? sugerirHoraPM(config.desde, config.hasta) : ''
 
-                  // Si puso ej. 07:00 en vez de 19:00, sugerimos +12 hs
-                  const [hHasta, mHasta] = (config.hasta || '00:00').split(':').map(Number)
-                  const puedeSugerirPM = horarioInvalido && hHasta >= 1 && hHasta <= 11 && (hHasta + 12) * 60 + mHasta > minDesde
-                  const sugerenciaPM = puedeSugerirPM ? `${String(hHasta + 12).padStart(2, '0')}:${String(mHasta).padStart(2, '0')}` : ''
+                  const d2 = config.desde2 || '16:00'
+                  const h2 = config.hasta2 || '20:00'
+                  const minDesde2 = horaAMinutos(d2)
+                  const minHasta2 = horaAMinutos(h2)
+                  const superposicionCortado = config.abierto && Boolean(config.cortado) && minDesde2 < minHasta
+                  const turno2Invalido = config.abierto && Boolean(config.cortado) && minHasta2 <= minDesde2
+                  const sugerenciaPM2 = turno2Invalido ? sugerirHoraPM(d2, h2) : ''
+
+                  const hayAlgunErrorDia = turno1Invalido || superposicionCortado || turno2Invalido
 
                   return (
                     <div
                       key={dia.key}
-                      className={`p-3 rounded-2xl border transition space-y-2 ${
-                        horarioInvalido
+                      className={`p-3.5 rounded-2xl border transition space-y-2.5 ${
+                        hayAlgunErrorDia
                           ? 'bg-rose-950/20 border-rose-500/50'
                           : config.abierto
                           ? 'bg-slate-950 border-slate-800'
                           : 'bg-slate-950/40 border-slate-800/50 opacity-60'
                       }`}
                     >
+                      {/* FILA PRINCIPAL (TURNO 1 / MAÑANA) */}
                       <div className="flex items-center justify-between gap-3 flex-wrap">
                         <div className="flex items-center gap-3 min-w-[130px]">
                           <button
@@ -1779,6 +1903,12 @@ export default function AdminPage() {
 
                         {config.abierto ? (
                           <div className="flex items-center gap-2 flex-wrap flex-1 justify-end">
+                            {config.cortado && (
+                              <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-300 bg-indigo-500/10 border border-indigo-500/30 px-2 py-0.5 rounded-lg">
+                                Turno 1
+                              </span>
+                            )}
+
                             <div className="flex items-center gap-1.5">
                               <span className="text-[11px] text-slate-400">De</span>
                               <input
@@ -1797,11 +1927,36 @@ export default function AdminPage() {
                                 value={config.hasta}
                                 onChange={(e) => handleActualizarDia(dia.key, 'hasta', e.target.value)}
                                 className={`bg-slate-900 border rounded-xl px-2.5 py-1.5 text-xs text-white ${
-                                  horarioInvalido ? 'border-rose-500 text-rose-300' : 'border-slate-700'
+                                  turno1Invalido ? 'border-rose-500 text-rose-300' : 'border-slate-700'
                                 }`}
                                 required={config.abierto}
                               />
                             </div>
+
+                            {!config.cortado && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  // Sugerir automáticamente 13:00 y 16:00-20:00 si estaba en 09:00-18:00
+                                  const esDefault = config.desde === '09:00' && config.hasta === '18:00'
+                                  setHorariosDias(prev => ({
+                                    ...prev,
+                                    [dia.key]: {
+                                      ...prev[dia.key],
+                                      cortado: true,
+                                      hasta: esDefault ? '13:00' : config.hasta,
+                                      desde2: prev[dia.key]?.desde2 || '16:00',
+                                      hasta2: prev[dia.key]?.hasta2 || '20:00',
+                                    }
+                                  }))
+                                }}
+                                title="Dividir el día en turno mañana y turno tarde"
+                                className="px-2.5 py-1.5 bg-slate-900 hover:bg-indigo-600/20 border border-slate-700 hover:border-indigo-500/40 rounded-xl text-[11px] font-bold text-slate-300 hover:text-indigo-300 flex items-center gap-1 transition"
+                              >
+                                <Plus className="w-3 h-3" />
+                                <span>Turno tarde</span>
+                              </button>
+                            )}
 
                             {idx === 0 && (
                               <button
@@ -1824,19 +1979,92 @@ export default function AdminPage() {
                         )}
                       </div>
 
-                      {horarioInvalido && (
+                      {/* SEGUNDA FILA: TURNO TARDE (CUANDO ESTÁ ACTIVO EL HORARIO CORTADO) */}
+                      {config.abierto && config.cortado && (
+                        <div className="flex items-center justify-end gap-2 flex-wrap pt-2 border-t border-slate-800/70">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300 bg-amber-500/10 border border-amber-500/30 px-2 py-0.5 rounded-lg">
+                            Turno 2
+                          </span>
+
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[11px] text-slate-400">De</span>
+                            <input
+                              type="time"
+                              value={d2}
+                              onChange={(e) => handleActualizarDia(dia.key, 'desde2', e.target.value)}
+                              className={`bg-slate-900 border rounded-xl px-2.5 py-1.5 text-xs text-white ${
+                                superposicionCortado ? 'border-rose-500 text-rose-300' : 'border-slate-700'
+                              }`}
+                              required
+                            />
+                          </div>
+
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[11px] text-slate-400">a</span>
+                            <input
+                              type="time"
+                              value={h2}
+                              onChange={(e) => handleActualizarDia(dia.key, 'hasta2', e.target.value)}
+                              className={`bg-slate-900 border rounded-xl px-2.5 py-1.5 text-xs text-white ${
+                                turno2Invalido ? 'border-rose-500 text-rose-300' : 'border-slate-700'
+                              }`}
+                              required
+                            />
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => handleActualizarDia(dia.key, 'cortado', false)}
+                            title="Quitar turno tarde (volver a horario corrido)"
+                            className="p-1.5 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-300 rounded-xl transition flex items-center gap-1 text-[11px] font-bold px-2"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                            <span>Quitar</span>
+                          </button>
+                        </div>
+                      )}
+
+                      {/* ALERTAS DE VALIDACIÓN DEL DÍA */}
+                      {turno1Invalido && (
                         <div className="flex items-center justify-between gap-2 flex-wrap pt-1.5 border-t border-rose-500/20 text-[11px] text-rose-300">
                           <span className="flex items-center gap-1.5">
                             <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
-                            El cierre ({config.hasta}) no puede ser anterior o igual a la apertura ({config.desde}).
+                            Turno 1: el cierre ({config.hasta}) no puede ser anterior o igual a la apertura ({config.desde}).
                           </span>
-                          {puedeSugerirPM && (
+                          {sugerenciaPM1 && (
                             <button
                               type="button"
-                              onClick={() => handleActualizarDia(dia.key, 'hasta', sugerenciaPM)}
+                              onClick={() => handleActualizarDia(dia.key, 'hasta', sugerenciaPM1)}
                               className="px-2.5 py-1 bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 rounded-lg font-bold text-rose-200 transition"
                             >
-                              ¿Quisiste decir {sugerenciaPM} hs? Corregir
+                              ¿Quisiste decir {sugerenciaPM1} hs? Corregir
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      {superposicionCortado && (
+                        <div className="flex items-center gap-1.5 pt-1.5 border-t border-rose-500/20 text-[11px] text-rose-300">
+                          <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                          <span>
+                            El Turno 2 ({d2}) no puede empezar antes de que termine el Turno 1 ({config.hasta}).
+                          </span>
+                        </div>
+                      )}
+
+                      {turno2Invalido && (
+                        <div className="flex items-center justify-between gap-2 flex-wrap pt-1.5 border-t border-rose-500/20 text-[11px] text-rose-300">
+                          <span className="flex items-center gap-1.5">
+                            <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                            Turno 2: el cierre ({h2}) no puede ser anterior o igual a la apertura ({d2}).
+                          </span>
+                          {sugerenciaPM2 && (
+                            <button
+                              type="button"
+                              onClick={() => handleActualizarDia(dia.key, 'hasta2', sugerenciaPM2)}
+                              className="px-2.5 py-1 bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 rounded-lg font-bold text-rose-200 transition"
+                            >
+                              ¿Quisiste decir {sugerenciaPM2} hs? Corregir
                             </button>
                           )}
                         </div>
@@ -2750,7 +2978,7 @@ export default function AdminPage() {
 
       </main>
 
-      {/* MENÚ DE NAVEGACIÓN INFERIOR ESTILO INSTAGRAM */}
+      {/* MENÚ DE NAVEGACIÓN INFERIOR */}
       <nav className="fixed bottom-4 inset-x-0 z-40 px-3 flex justify-center pointer-events-none">
         <div className="pointer-events-auto max-w-full flex items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar bg-slate-900/90 backdrop-blur-2xl border border-white/15 px-3 py-2 rounded-[26px] shadow-[0_18px_45px_-10px_rgba(0,0,0,0.95),0_0_28px_-4px_rgba(139,92,246,0.35)]">
           <button

@@ -1,22 +1,10 @@
 'use client'
 
 import { useState, useEffect, Suspense } from 'react'
-import { createClient } from '@supabase/supabase-js'
+import { supabase, SUPERADMIN_EMAIL } from '@/lib/supabase'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { Sparkles, CheckCircle2, Lock, Eye, EyeOff } from 'lucide-react'
 
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || ''
-const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || ''
-
-const supabase = createClient(supabaseUrl, supabaseAnonKey, {
-  auth: {
-    persistSession: true,
-    autoRefreshToken: true,
-    detectSessionInUrl: true
-  }
-})
-
-// Función para traducir los errores nativos de Supabase al español
 function traducirError(mensajeIngles: string): string {
   const msg = mensajeIngles.toLowerCase()
   if (msg.includes('invalid login credentials')) {
@@ -58,12 +46,11 @@ function LoginContent() {
   const [cargandoRecuperar, setCargandoRecuperar] = useState(false)
   const [mensajeRecuperar, setMensajeRecuperar] = useState<{ tipo: 'error' | 'exito'; texto: string } | null>(null)
 
-  // Si ya inició sesión (por ejemplo, al regresar de Google), redirige automáticamente
   useEffect(() => {
     const verificarSesionExistente = async () => {
       const { data: { session } } = await supabase.auth.getSession()
       if (session?.user) {
-        if (session.user.email === 'braiandsoria@gmail.com') {
+        if (session.user.email === SUPERADMIN_EMAIL) {
           router.push('/superadmin')
         } else {
           router.push('/admin')
@@ -72,9 +59,10 @@ function LoginContent() {
     }
     verificarSesionExistente()
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'PASSWORD_RECOVERY') return
       if (session?.user) {
-        if (session.user.email === 'braiandsoria@gmail.com') {
+        if (session.user.email === SUPERADMIN_EMAIL) {
           router.push('/superadmin')
         } else {
           router.push('/admin')
@@ -105,7 +93,9 @@ function LoginContent() {
     setMensaje(null)
     setCargandoGoogle(true)
 
-    const siteUrl = typeof window !== 'undefined' ? window.location.origin : 'https://facilapp-seven.vercel.app'
+    const siteUrl = typeof window !== 'undefined'
+      ? window.location.origin
+      : (process.env.NEXT_PUBLIC_APP_URL || 'https://facilapp-seven.vercel.app')
 
     const { error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
@@ -147,13 +137,15 @@ function LoginContent() {
         return
       }
 
-      if (data.user?.email === 'braiandsoria@gmail.com') {
+      if (data.user?.email === SUPERADMIN_EMAIL) {
         router.push('/superadmin')
       } else {
         router.push('/admin')
       }
     } else {
-      const siteUrl = typeof window !== 'undefined' ? window.location.origin : 'https://facilapp-seven.vercel.app'
+      const siteUrl = typeof window !== 'undefined'
+        ? window.location.origin
+        : (process.env.NEXT_PUBLIC_APP_URL || 'https://facilapp-seven.vercel.app')
 
       const { data, error } = await supabase.auth.signUp({
         email,
@@ -169,7 +161,6 @@ function LoginContent() {
         return
       }
 
-      // Valida si el correo ya estaba registrado en Supabase
       if (data.user && data.user.identities && data.user.identities.length === 0) {
         setCargando(false)
         setMensaje({
@@ -181,13 +172,12 @@ function LoginContent() {
 
       setCargando(false)
 
-      // Si requiere confirmación por email, redirige directo a la pantalla del código
       if (!data.session) {
         router.push(`/confirmar-cuenta?email=${encodeURIComponent(email.trim())}`)
         return
       }
 
-      if (email === 'braiandsoria@gmail.com') {
+      if (email === SUPERADMIN_EMAIL) {
         router.push('/superadmin')
       } else {
         router.push('/admin')
@@ -200,7 +190,9 @@ function LoginContent() {
     setMensajeRecuperar(null)
     setCargandoRecuperar(true)
 
-    const siteUrl = typeof window !== 'undefined' ? window.location.origin : 'https://facilapp-seven.vercel.app'
+    const siteUrl = typeof window !== 'undefined'
+      ? window.location.origin
+      : (process.env.NEXT_PUBLIC_APP_URL || 'https://facilapp-seven.vercel.app')
 
     const { error } = await supabase.auth.resetPasswordForEmail(emailRecuperar.trim(), {
       redirectTo: `${siteUrl}/recuperar-clave`

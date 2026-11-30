@@ -1,30 +1,41 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { createClient } from '@supabase/supabase-js'
+import { supabase, SUPERADMIN_EMAIL } from '@/lib/supabase'
 import { useRouter } from 'next/navigation'
 import { 
   ShieldCheck, 
-  Calendar, 
   Search, 
   CheckCircle2, 
-  AlertTriangle, 
   XCircle, 
   Clock, 
   ExternalLink,
   RefreshCw,
   LogOut,
-  Sliders,
   DollarSign
 } from 'lucide-react'
 import { FaWhatsapp } from 'react-icons/fa'
 
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || ''
-const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || ''
-const supabase = createClient(supabaseUrl, supabaseAnonKey)
+const PRECIO_SUSCRIPCION = 16400
 
-// TU EMAIL COMO SUPERADMIN
-const SUPERADMIN_EMAIL = 'braiandsoria@gmail.com'
+function formatearNumeroWhatsApp(telefono: string): string {
+  let limpio = (telefono || '').replace(/\D/g, '')
+  if (!limpio) return ''
+
+  if (limpio.startsWith('0')) {
+    limpio = limpio.substring(1)
+  }
+
+  if (limpio.length === 10) {
+    return `549${limpio}`
+  }
+
+  if (limpio.length === 12 && limpio.startsWith('54') && !limpio.startsWith('549')) {
+    return `549${limpio.substring(2)}`
+  }
+
+  return limpio
+}
 
 export default function SuperAdminPage() {
   const router = useRouter()
@@ -139,7 +150,11 @@ export default function SuperAdminPage() {
   const negociosConDias = negocios.map(n => {
     const fVenc = n.fecha_vencimiento ? new Date(n.fecha_vencimiento) : null
     const diffDias = fVenc ? Math.ceil((fVenc.getTime() - hoy.getTime()) / (1000 * 60 * 60 * 24)) : 0
-    const esVencido = (n.estado !== 'activo' && fVenc && hoy > fVenc) || n.estado === 'suspendido'
+    const estadoLimpio = (n.estado || '').toLowerCase()
+    const bloqueadoManual = ['vencido', 'bloqueado', 'suspendido', 'inactivo'].includes(estadoLimpio)
+    const vencidoPorFecha = estadoLimpio !== 'activo' && fVenc && hoy > fVenc
+    const esVencido = Boolean(bloqueadoManual || vencidoPorFecha)
+
     return {
       ...n,
       diasRestantes: diffDias,
@@ -164,7 +179,7 @@ export default function SuperAdminPage() {
   const totalActivos = negociosConDias.filter(n => n.estado === 'activo' && !n.estaVencido).length
   const totalPrueba = negociosConDias.filter(n => n.estado === 'prueba' && !n.estaVencido).length
   const totalVencidos = negociosConDias.filter(n => n.estaVencido).length
-  const ingresoMensualEstimado = totalActivos * 16400
+  const ingresoMensualEstimado = totalActivos * PRECIO_SUSCRIPCION
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 p-4 sm:p-8">
@@ -291,7 +306,7 @@ export default function SuperAdminPage() {
                   negociosFiltrados.map((neg) => {
                     const fechaCreacion = neg.created_at ? new Date(neg.created_at).toLocaleDateString() : '-'
                     const fechaVencTxt = neg.fecha_vencimiento ? new Date(neg.fecha_vencimiento).toLocaleDateString() : 'Sin definir'
-                    const whatsAppLimpio = neg.whatsapp?.replace(/\D/g, '')
+                    const whatsAppLimpio = formatearNumeroWhatsApp(neg.whatsapp || '')
 
                     return (
                       <tr key={neg.id} className="hover:bg-slate-800/40 transition">

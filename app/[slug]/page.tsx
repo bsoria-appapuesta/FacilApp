@@ -30,6 +30,17 @@ import {
   FaYoutube 
 } from 'react-icons/fa'
 
+interface BloqueOcupado {
+  inicioMin: number
+  finMin: number
+}
+
+function horaAMinutos(horario: string): number {
+  if (!horario || !horario.includes(':')) return 0
+  const [h, m] = horario.split(':').map(Number)
+  return (h || 0) * 60 + (m || 0)
+}
+
 function formatearNumeroWhatsApp(telefono: string): string {
   let limpio = (telefono || '').replace(/\D/g, '')
   if (!limpio) return ''
@@ -79,7 +90,7 @@ export default function PaginaNegocioDinamica() {
   const [fecha, setFecha] = useState(fechaHoy)
   const [hora, setHora] = useState('')
   const [campoTrampa, setCampoTrampa] = useState('')
-  const [horasOcupadas, setHorasOcupadas] = useState<string[]>([])
+  const [bloquesOcupados, setBloquesOcupados] = useState<BloqueOcupado[]>([])
   const [cargandoHorarios, setCargandoHorarios] = useState(false)
   const [cargando, setCargando] = useState(false)
   const [exito, setExito] = useState(false)
@@ -103,6 +114,25 @@ export default function PaginaNegocioDinamica() {
     return true
   }
 
+  function generarHorarios(desde: string, hasta: string, paso: number): string[] {
+    if (!desde || !hasta || !desde.includes(':') || !hasta.includes(':')) return []
+    const lista: string[] = []
+    const [hInicio, mInicio] = desde.split(':').map(Number)
+    const [hFin, mFin] = hasta.split(':').map(Number)
+
+    let actualMin = hInicio * 60 + mInicio
+    const limiteMin = hFin * 60 + mFin
+
+    // Se usa < para no ofrecer un turno a la hora exacta de cierre del bloque
+    while (actualMin < limiteMin) {
+      const h = Math.floor(actualMin / 60)
+      const m = actualMin % 60
+      lista.push(`${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`)
+      actualMin += paso
+    }
+    return lista
+  }
+
   const obtenerHorariosParaFecha = (fechaStr: string, negData = negocio): string[] => {
     if (!fechaStr || !negData) return []
     const [y, m, d] = fechaStr.split('-').map(Number)
@@ -113,7 +143,13 @@ export default function PaginaNegocioDinamica() {
     if (horariosDias && typeof horariosDias === 'object' && horariosDias[diaSemana]) {
       const configDia = horariosDias[diaSemana]
       if (!configDia.abierto) return []
-      return generarHorarios(configDia.desde || '09:00', configDia.hasta || '18:00', intervalo)
+
+      const bloque1 = generarHorarios(configDia.desde || '09:00', configDia.hasta || '18:00', intervalo)
+      const bloque2 = configDia.cortado
+        ? generarHorarios(configDia.desde2 || '16:00', configDia.hasta2 || '20:00', intervalo)
+        : []
+
+      return Array.from(new Set([...bloque1, ...bloque2]))
     }
 
     const apertura = negData.hora_apertura || '09:00'
@@ -146,27 +182,10 @@ export default function PaginaNegocioDinamica() {
       if (esDiaAbierto(fecha, negocio)) {
         cargarTurnosOcupados(fecha)
       } else {
-        setHorasOcupadas([])
+        setBloquesOcupados([])
       }
     }
   }, [fecha, negocio])
-
-  function generarHorarios(desde: string, hasta: string, paso: number): string[] {
-    const lista: string[] = []
-    const [hInicio, mInicio] = desde.split(':').map(Number)
-    const [hFin, mFin] = hasta.split(':').map(Number)
-
-    let actualMin = hInicio * 60 + mInicio
-    const limiteMin = hFin * 60 + mFin
-
-    while (actualMin <= limiteMin) {
-      const h = Math.floor(actualMin / 60)
-      const m = actualMin % 60
-      lista.push(`${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`)
-      actualMin += paso
-    }
-    return lista
-  }
 
   async function cargarPerfil() {
     const { data: negData, error } = await supabase
@@ -174,7 +193,7 @@ export default function PaginaNegocioDinamica() {
       .select(`
         id, user_id, nombre, slug, ubicacion, descripcion, whatsapp, logo_url,
         hora_apertura, hora_cierre, intervalo_minutos, horarios_dias,
-        tipo_fuente, tamano_fuente, redes_sociales, estilo_redes, color_redes,
+        tipo_fuente, tamano_fuente, redes_sociales, estilo_redes, texto_iconos_redes, color_redes,
         color_principal, color_fondo, color_carta, color_texto,
         tipo_fondo, fondo_degradado, fondo_imagen_url, fondo_carta_url,
         bordes_redondeados, galeria_detallada, estado, fecha_vencimiento
@@ -233,11 +252,55 @@ export default function PaginaNegocioDinamica() {
     })
 
     if (!error && Array.isArray(data)) {
-      setHorasOcupadas(data.map((item: any) => item.hora_ocupada))
+      const bloques: BloqueOcupado[] = data.map((item: any) => {
+        const inicioMin = horaAMinutos(item.hora_ocupada)
+        const duracion = Number(item.duracion_minutos) || 30
+        return {
+          inicioMin,
+          finMin: inicioMin + duracion
+        }
+      })
+      setBloquesOcupados(bloques)
     } else {
-      setHorasOcupadas([])
+      setBloquesOcupados([])
     }
     setCargandoHorarios(false)
+  }
+
+  // Verifica si elegir `horario` se superpone con otro turno o excede el cierre del bloque (mañana o tarde)
+  const esHorarioNoDisponible = (horario: string): boolean => {
+    const inicioNuevo = horaAMinutos(horario)
+    const duracionNuevo = Number(servicioSel?.duracion_minutos) || 30
+    const finNuevo = inicioNuevo + duracionNuevo
+
+    // 1. Verificar superposición con otros turnos ya reservados
+    const chocaConTurno = bloquesOcupados.some(
+      (b) => inicioNuevo < b.finMin && finNuevo > b.inicioMin
+    )
+    if (chocaConTurno) return true
+
+    // 2. Verificar que el servicio termine antes del cierre de ese bloque horario
+    if (fecha && negocio?.horarios_dias) {
+      const [y, m, d] = fecha.split('-').map(Number)
+      const diaSemana = String(new Date(y, m - 1, d).getDay())
+      const cfg = negocio.horarios_dias[diaSemana]
+      if (cfg && cfg.abierto) {
+        const minDesde1 = horaAMinutos(cfg.desde || '09:00')
+        const minHasta1 = horaAMinutos(cfg.hasta || '18:00')
+
+        if (inicioNuevo >= minDesde1 && inicioNuevo < minHasta1) {
+          if (finNuevo > minHasta1) return true
+        } else if (cfg.cortado) {
+          const minDesde2 = horaAMinutos(cfg.desde2 || '16:00')
+          const minHasta2 = horaAMinutos(cfg.hasta2 || '20:00')
+          if (inicioNuevo >= minDesde2 && inicioNuevo < minHasta2) {
+            if (finNuevo > minHasta2) return true
+          }
+        }
+      }
+    }
+
+    return false
   }
 
   const esHoraPasada = (horario: string) => {
@@ -283,13 +346,9 @@ export default function PaginaNegocioDinamica() {
   const handleReservar = async (e: React.FormEvent) => {
     e.preventDefault()
 
-    // Si está suspendido, bloqueamos la reserva
     if (suspendido) return
-
-    // 1. Trampa Honeypot: si el campo oculto tiene texto, es un bot
     if (campoTrampa) return
 
-    // 2. Cooldown local breve (3 seg) para evitar doble clic accidental sin trabar turnos seguidos
     if (typeof window !== 'undefined' && negocio?.id) {
       const claveCooldown = `facilapp_ultima_reserva_${negocio.id}`
       const ultimaReserva = Number(localStorage.getItem(claveCooldown) || 0)
@@ -320,8 +379,8 @@ export default function PaginaNegocioDinamica() {
       return
     }
 
-    if (horasOcupadas.includes(hora)) {
-      alert('Ese horario ya fue reservado. Por favor elegí otro.')
+    if (esHorarioNoDisponible(hora)) {
+      alert('Ese horario ya no está disponible o excede el horario de cierre. Por favor elegí otro.')
       return
     }
 
@@ -410,6 +469,7 @@ export default function PaginaNegocioDinamica() {
   const bordes = negocio?.bordes_redondeados || 'rounded-3xl'
 
   const estiloRedes = negocio?.estilo_redes || 'tarjetas'
+  const textoIconosRedes = negocio?.texto_iconos_redes || 'ninguno'
   const colorRedes = negocio?.color_redes || '#ffffff'
 
   const clasesTamanoFuente = {
@@ -452,8 +512,8 @@ export default function PaginaNegocioDinamica() {
     catalogoItem: '12px',
   }
 
-  const getRedSocialIcon = (tipo: string, soloIcono = false) => {
-    const claseIcono = soloIcono ? 'w-5 h-5' : 'w-5 h-5'
+  const getRedSocialIcon = (tipo: string) => {
+    const claseIcono = 'w-5 h-5'
     switch (tipo.toLowerCase()) {
       case 'whatsapp': return <FaWhatsapp className={`${claseIcono} text-emerald-500`} />
       case 'instagram': return <FaInstagram className={`${claseIcono} text-pink-500`} />
@@ -572,18 +632,30 @@ export default function PaginaNegocioDinamica() {
           {/* REDES SOCIALES */}
           <div className="mb-6">
             {estiloRedes === 'solo_iconos' ? (
-              <div className="flex flex-wrap items-center justify-center gap-2.5 py-1">
+              <div className="flex flex-wrap items-start justify-center gap-3 py-1">
                 {redesList.map((red) => (
                   <a
                     key={red.id}
                     href={red.url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    style={{ backgroundColor: colorRedes }}
-                    className="w-12 h-12 rounded-2xl border border-black/10 flex items-center justify-center shadow-sm hover:scale-110 active:scale-95 transition-all"
+                    className="flex flex-col items-center gap-1 max-w-[72px] group"
                     title={red.nombreRed || 'Red Social'}
                   >
-                    {getRedSocialIcon(red.plataforma || 'web', true)}
+                    <div
+                      style={{ backgroundColor: colorRedes }}
+                      className="w-12 h-12 rounded-2xl border border-black/10 flex items-center justify-center shadow-sm group-hover:scale-110 group-active:scale-95 transition-all"
+                    >
+                      {getRedSocialIcon(red.plataforma || 'web')}
+                    </div>
+                    {textoIconosRedes !== 'ninguno' && (
+                      <span
+                        className="text-[10px] font-bold leading-tight truncate w-full text-center opacity-90"
+                        style={{ color: colorTexto }}
+                      >
+                        {textoIconosRedes === 'nombre' ? red.nombreRed : red.usuarioODetalle}
+                      </span>
+                    )}
                   </a>
                 ))}
               </div>
@@ -714,7 +786,6 @@ export default function PaginaNegocioDinamica() {
               ) : (
                 <form onSubmit={handleReservar} className="space-y-4 text-slate-900">
                   
-                  {/* CAMPO TRAMPA INVISIBLE PARA BOTS (HONEYPOT) */}
                   <input
                     type="text"
                     name="website_url"
@@ -728,13 +799,16 @@ export default function PaginaNegocioDinamica() {
 
                   <div>
                     <label className="block text-[11px] font-extrabold uppercase tracking-wider mb-1 opacity-80" style={{ color: colorTexto }}>
-1. Seleccioná el Servicio
+                      1. Seleccioná el Servicio
                     </label>
                     <select
                       value={servicioSel?.id || ''}
                       onChange={(e) => {
                         const sel = servicios.find(s => s.id === e.target.value)
-                        if (sel) setServicioSel(sel)
+                        if (sel) {
+                          setServicioSel(sel)
+                          setHora('')
+                        }
                       }}
                       className="w-full bg-white border border-slate-200 rounded-xl p-3 text-slate-800 font-bold text-xs focus:outline-none"
                       required
@@ -749,7 +823,7 @@ export default function PaginaNegocioDinamica() {
 
                   <div>
                     <label className="block text-[11px] font-extrabold uppercase tracking-wider mb-1 opacity-80" style={{ color: colorTexto }}>
-2. Tus Datos
+                      2. Tus Datos
                     </label>
                     <input
                       type="text"
@@ -771,7 +845,7 @@ export default function PaginaNegocioDinamica() {
 
                   <div>
                     <label className="block text-[11px] font-extrabold uppercase tracking-wider mb-1 opacity-80" style={{ color: colorTexto }}>
-3. Elegí Fecha en el Calendario
+                      3. Elegí Fecha en el Calendario
                     </label>
 
                     <div className="bg-white border border-slate-200 rounded-2xl p-3 mb-2 shadow-sm">
@@ -840,7 +914,7 @@ export default function PaginaNegocioDinamica() {
                     </div>
 
                     <label className="block text-[11px] font-extrabold uppercase tracking-wider mb-1 opacity-80" style={{ color: colorTexto }}>
-                      Horarios Disponibles para {fecha}
+                      Horarios Disponibles para {fecha.split('-').reverse().join('/')}
                     </label>
 
                     {!esDiaAbierto(fecha) ? (
@@ -849,10 +923,14 @@ export default function PaginaNegocioDinamica() {
                       </div>
                     ) : cargandoHorarios ? (
                       <p className="text-xs text-center py-3 opacity-80" style={{ color: colorTexto }}>Consultando horarios...</p>
+                    ) : horariosDisponibles.length === 0 ? (
+                      <div className="p-3 bg-white border border-slate-200 rounded-xl text-center">
+                        <p className="text-xs font-bold text-slate-500">No hay horarios disponibles para esta fecha.</p>
+                      </div>
                     ) : (
-                      <div className="grid grid-cols-4 gap-1.5 max-h-36 overflow-y-auto p-1 bg-white border border-slate-200 rounded-xl">
+                      <div className="grid grid-cols-4 gap-1.5 max-h-40 overflow-y-auto p-1.5 bg-white border border-slate-200 rounded-xl">
                         {horariosDisponibles.map((h) => {
-                          const estaOcupado = horasOcupadas.includes(h)
+                          const estaOcupado = esHorarioNoDisponible(h)
                           const paso = esHoraPasada(h)
                           const deshabilitado = estaOcupado || paso
                           const esSeleccionado = hora === h
@@ -892,7 +970,7 @@ export default function PaginaNegocioDinamica() {
             </div>
           )}
 
-          {/* CATÁLOGO VISUAL (CON AMPLIACIÓN AL TOCAR) */}
+          {/* CATÁLOGO VISUAL */}
           {galeriaLista.length > 0 && (
             <div className="border-t border-black/10 pt-5 space-y-3">
               <p
@@ -991,7 +1069,7 @@ export default function PaginaNegocioDinamica() {
         </div>
       )}
 
-      {/* MODAL COMPARTIR (Respaldo para PC) */}
+      {/* MODAL COMPARTIR */}
       {modalCompartir && (
         <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-white max-w-sm w-full rounded-3xl p-6 shadow-2xl border border-slate-100 relative space-y-4">
