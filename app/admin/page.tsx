@@ -263,12 +263,13 @@ export default function AdminPage() {
         return
       }
 
-      const { data, error } = await supabase.functions.invoke('create-checkout', {
+      const { data, error } = await supabase.functions.invoke('swift-endpoint', {
         headers: { Authorization: `Bearer ${session.access_token}` }
       })
 
       if (error || !data?.init_point) {
-        alert('No se pudo iniciar el pago con Mercado Pago. Intentá nuevamente.')
+        const detalleError = data?.error || error?.message || 'Intentá nuevamente.'
+        alert('No se pudo iniciar el pago con Mercado Pago: ' + detalleError)
         return
       }
 
