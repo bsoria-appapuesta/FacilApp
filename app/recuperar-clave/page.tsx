@@ -60,10 +60,10 @@ function RecuperarClaveForm() {
 
   return (
     <div className="w-full max-w-md p-8 space-y-6 bg-gray-800 rounded-xl shadow-lg border border-gray-700">
-      <h2 className="text-2xl font-bold text-center">Restablecer contraseña</h2>
-      <p className="text-sm text-center text-gray-400">
-        Ingresá el código que te llegó al correo y tu nueva clave.
-      </p>
+  <h2 className="text-2xl font-bold text-center">Restablecer contraseña</h2>
+  <p className="text-sm text-center text-gray-400 leading-relaxed">
+    Si tu correo está registrado con contraseña, te enviamos un código de 6 dígitos (revisá también Spam). Si creaste tu cuenta con Google, volvé al inicio e ingresá con <strong className="text-gray-200">&quot;Continuar con Google&quot;</strong>.
+  </p>
 
       {error && (
         <div className="p-3 text-sm text-red-400 bg-red-950/50 rounded-lg border border-red-800">
