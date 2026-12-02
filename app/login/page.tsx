@@ -3,6 +3,7 @@
 import { useState, useEffect, Suspense } from 'react'
 import { supabase, SUPERADMIN_EMAIL } from '@/lib/supabase'
 import { useRouter, useSearchParams } from 'next/navigation'
+import Link from 'next/link'
 import { Sparkles, CheckCircle2, Lock, Eye, EyeOff } from 'lucide-react'
 
 function traducirError(mensajeIngles: string): string {
@@ -36,6 +37,7 @@ function LoginContent() {
   const [modo, setModo] = useState<'login' | 'registro'>(tabInicial)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [aceptoLegal, setAceptoLegal] = useState(false)
   const [mostrarPassword, setMostrarPassword] = useState(false)
   const [cargando, setCargando] = useState(false)
   const [cargandoGoogle, setCargandoGoogle] = useState(false)
@@ -95,7 +97,7 @@ function LoginContent() {
 
     const siteUrl = typeof window !== 'undefined'
       ? window.location.origin
-      : (process.env.NEXT_PUBLIC_APP_URL || 'https://facilapp-seven.vercel.app')
+      : (process.env.NEXT_PUBLIC_APP_URL || 'https://www.facil-app.com.ar')
 
     const { error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
@@ -118,6 +120,13 @@ function LoginContent() {
       const errorClave = validarContrasena(password)
       if (errorClave) {
         setMensaje({ tipo: 'error', texto: errorClave })
+        return
+      }
+      if (!aceptoLegal) {
+        setMensaje({
+          tipo: 'error',
+          texto: 'Debés aceptar los Términos y Condiciones y la Política de Privacidad para registrarte.'
+        })
         return
       }
     }
@@ -145,7 +154,7 @@ function LoginContent() {
     } else {
       const siteUrl = typeof window !== 'undefined'
         ? window.location.origin
-        : (process.env.NEXT_PUBLIC_APP_URL || 'https://facilapp-seven.vercel.app')
+        : (process.env.NEXT_PUBLIC_APP_URL || 'https://www.facil-app.com.ar')
 
       const { data, error } = await supabase.auth.signUp({
         email,
@@ -192,7 +201,7 @@ function LoginContent() {
 
     const siteUrl = typeof window !== 'undefined'
       ? window.location.origin
-      : (process.env.NEXT_PUBLIC_APP_URL || 'https://facilapp-seven.vercel.app')
+      : (process.env.NEXT_PUBLIC_APP_URL || 'https://www.facil-app.com.ar')
 
     const { error } = await supabase.auth.resetPasswordForEmail(emailRecuperar.trim(), {
       redirectTo: `${siteUrl}/recuperar-clave`
@@ -346,6 +355,30 @@ function LoginContent() {
             )}
           </div>
 
+          {/* CHECKBOX DE ACEPTACIÓN LEGAL (SOLO EN REGISTRO) */}
+          {modo === 'registro' && (
+            <label className="flex items-start gap-2.5 cursor-pointer pt-1">
+              <input
+                type="checkbox"
+                checked={aceptoLegal}
+                onChange={(e) => setAceptoLegal(e.target.checked)}
+                className="mt-0.5 h-3.5 w-3.5 rounded border-slate-700 bg-slate-950 text-indigo-600 focus:ring-indigo-500 focus:ring-offset-0 shrink-0"
+              />
+              <span className="text-[11px] text-slate-400 leading-snug">
+                Leí y acepto los{' '}
+                <Link
+                  href="/legal"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-indigo-400 hover:underline font-medium"
+                >
+                  Términos y Condiciones y la Política de Privacidad
+                </Link>
+                .
+              </span>
+            </label>
+          )}
+
           <button
             type="submit"
             disabled={cargando || cargandoGoogle}
@@ -395,7 +428,11 @@ function LoginContent() {
         </button>
 
         <p className="text-[10px] text-center text-slate-500 leading-relaxed pt-1">
-          Al registrarte aceptás las condiciones de servicio. Renovación voluntaria de $16.400/mes tras los 10 días de prueba.
+          Al continuar aceptás nuestras{' '}
+          <Link href="/legal" className="text-slate-400 underline hover:text-white">
+            condiciones de servicio y política de privacidad
+          </Link>
+          . Renovación voluntaria de $16.400/mes tras los 10 días de prueba.
         </p>
       </div>
 
