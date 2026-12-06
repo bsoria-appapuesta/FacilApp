@@ -32,7 +32,8 @@ import {
   ArrowUp,
   ArrowDown,
   RefreshCw,
-  Copy
+  Copy,
+  HelpCircle
 } from 'lucide-react'
 
 import { 
@@ -72,6 +73,133 @@ const DIAS_SEMANA_CONFIG = [
   { key: '6', nombre: 'Sábado' },
   { key: '0', nombre: 'Domingo' },
 ]
+
+type TabModulo = 'turnos' | 'servicios' | 'horarios' | 'catalogo' | 'marca' | 'historial' | 'suscripcion'
+
+const GUIAS_POR_MODULO: Partial<Record<TabModulo, {
+  titulo: string
+  subtitulo: string
+  vinetas: { titulo: string; detalle: string; destacado?: boolean }[]
+}>> = {
+  turnos: {
+    titulo: '📅 Gestión de Turnos',
+    subtitulo: 'Acá administrás toda tu agenda diaria y las reservas de tus clientes.',
+    vinetas: [
+      {
+        titulo: 'Solicitudes pendientes',
+        detalle: 'Cuando un cliente reserva desde tu link, aparece acá. Al tocar "Confirmar & Abrir WA" se abre su WhatsApp con el mensaje listo.'
+      },
+      {
+        titulo: 'Vista semanal y cronograma',
+        detalle: 'Tocá cualquier día de la semana para ver en qué horario viene cada cliente y qué servicio eligió.'
+      },
+      {
+        titulo: 'Turnos manuales y reprogramación',
+        detalle: 'Si te piden turno por teléfono o en persona, cargalo con "+ Nuevo Turno Manual" para que ese horario quede bloqueado.'
+      },
+      {
+        titulo: 'Finalizar turnos',
+        detalle: 'Cuando terminás de atender a un cliente, tocá "Finalizar" para que el monto sume en tus Balances.',
+        destacado: true
+      }
+    ]
+  },
+  servicios: {
+    titulo: '💼 Tus Servicios',
+    subtitulo: 'Es el menú de opciones que tus clientes ven al pedir un turno.',
+    vinetas: [
+      {
+        titulo: 'Nombre, precio y duración',
+        detalle: 'Cargá cada servicio con su valor y cuánto tiempo te lleva realizarlo en minutos.'
+      },
+      {
+        titulo: 'Control de superposición',
+        detalle: 'Si un servicio dura más que el intervalo de turnos que configuraste en Horarios, el sistema te avisa para evitar choques.',
+        destacado: true
+      },
+      {
+        titulo: 'Edición rápida',
+        detalle: 'Podés actualizar precios o desactivar servicios cuando quieras sin perder el historial de turnos anteriores.'
+      }
+    ]
+  },
+  horarios: {
+    titulo: '🕒 Días y Horarios de Atención',
+    subtitulo: 'Define exactamente qué días y horas aparecen libres en tu página.',
+    vinetas: [
+      {
+        titulo: 'Intervalo entre turnos',
+        detalle: 'Elegí cada cuántos minutos se ofrecen turnos (ej. cada 30 o 60 min).'
+      },
+      {
+        titulo: 'Horario corrido o cortado',
+        detalle: 'Activá cada día laboral. Si cerrás al mediodía, tocá "+ Turno tarde" para dividir mañana y tarde.',
+        destacado: true
+      },
+      {
+        titulo: 'Aplicar a todos',
+        detalle: 'Configurá el lunes y tocá "Aplicar a todos" para copiar ese mismo horario al resto de los días abiertos en un clic.'
+      }
+    ]
+  },
+  catalogo: {
+    titulo: '🖼️ Catálogo Visual',
+    subtitulo: 'Una vidriera de fotos para mostrar tus trabajos o productos.',
+    vinetas: [
+      {
+        titulo: 'Fotos con o sin precio',
+        detalle: 'Subí imágenes de tus trabajos, productos o combos. Podés ocultar precios de forma individual o todos juntos.'
+      },
+      {
+        titulo: 'Orden personalizado',
+        detalle: 'Usá las flechas arriba/abajo en cada foto para elegir cuáles se muestran primero en tu página.'
+      },
+      {
+        titulo: 'Guardar cambios',
+        detalle: 'Recordá tocar "Guardar Catálogo" abajo de todo después de agregar, mover o borrar fotos.',
+        destacado: true
+      }
+    ]
+  },
+  marca: {
+    titulo: '👤 Perfil, WhatsApp y Diseño',
+    subtitulo: 'Acá configurás la identidad de tu negocio y tu enlace público.',
+    vinetas: [
+      {
+        titulo: '¡Muy importante! Cargá tu WhatsApp de Notificaciones',
+        detalle: 'Es el número donde vas a recibir los avisos cada vez que un cliente te pida un turno desde tu página (ej. 5491122334455).',
+        destacado: true
+      },
+      {
+        titulo: 'Tu enlace público (Slug)',
+        detalle: 'Elegí el link corto (facilapp.com/tu-negocio) que vas a compartir en tu perfil de Instagram o estados.'
+      },
+      {
+        titulo: 'Diseño en vivo',
+        detalle: 'Subí tu logo, cambiá colores, tipografía y agregá tus redes sociales mirando cómo queda en el teléfono de vista previa.'
+      }
+    ]
+  },
+  historial: {
+    titulo: '📊 Estadísticas y Balances',
+    subtitulo: 'El resumen automático de tus ingresos y rendimiento.',
+    vinetas: [
+      {
+        titulo: 'Filtros por fecha',
+        detalle: 'Consultá lo recaudado en todo el historial, en un día puntual o entre dos fechas.'
+      },
+      {
+        titulo: '¿De dónde salen los números?',
+        detalle: 'Solo se suman los turnos que marcaste como "Finalizado" en la pestaña Turnos.',
+        destacado: true
+      },
+      {
+        titulo: 'Días fuertes y servicios top',
+        detalle: 'Identificá qué días de la semana facturás más y cuáles son tus servicios más pedidos.'
+      }
+    ]
+  }
+}
 
 function crearHorariosDiasPorDefecto(desde = '09:00', hasta = '18:00'): HorariosDiasMap {
   return {
@@ -140,6 +268,7 @@ export default function AdminPage() {
   const [bloqueadoPorVencimiento, setBloqueadoPorVencimiento] = useState(false)
   const [diasRestantes, setDiasRestantes] = useState<number | null>(null)
   const [pagandoMP, setPagandoMP] = useState(false)
+  const [modalGuiaModulo, setModalGuiaModulo] = useState<TabModulo | null>(null)
 
   // Configuración de Horarios
   const [horaApertura, setHoraApertura] = useState('09:00')
@@ -253,6 +382,25 @@ export default function AdminPage() {
   useEffect(() => {
     cargarDatos()
   }, [])
+
+  useEffect(() => {
+    if (verificandoSesion || bloqueadoPorVencimiento || !negocio?.id) return
+    if (!GUIAS_POR_MODULO[tab]) return
+
+    const keyVista = `facilapp_guia_mod_${negocio.id}_${tab}`
+    const yaLaVio = localStorage.getItem(keyVista)
+
+    if (!yaLaVio) {
+      setModalGuiaModulo(tab)
+    }
+  }, [tab, verificandoSesion, bloqueadoPorVencimiento, negocio?.id])
+
+  function cerrarModalGuia() {
+    if (modalGuiaModulo && negocio?.id) {
+      localStorage.setItem(`facilapp_guia_mod_${negocio.id}_${modalGuiaModulo}`, 'true')
+    }
+    setModalGuiaModulo(null)
+  }
 
   async function handlePagarConMercadoPago() {
     try {
@@ -1186,6 +1334,18 @@ export default function AdminPage() {
                   <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                   <span className="hidden sm:inline">Prueba:</span>
                   <span>{diasRestantes > 0 ? `${diasRestantes}d` : '0d'}</span>
+                </button>
+              )}
+
+              {GUIAS_POR_MODULO[tab] && (
+                <button
+                  type="button"
+                  onClick={() => setModalGuiaModulo(tab)}
+                  title="¿Cómo funciona esta sección?"
+                  className="py-2 px-2.5 bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 rounded-xl text-xs font-bold flex items-center gap-1 border border-indigo-500/30 transition"
+                >
+                  <HelpCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden sm:inline">Ayuda</span>
                 </button>
               )}
 
@@ -2978,6 +3138,79 @@ export default function AdminPage() {
         )}
 
       </main>
+
+      {/* VENTANA MODAL EXPLICATIVA POR MÓDULO */}
+      {modalGuiaModulo && GUIAS_POR_MODULO[modalGuiaModulo] && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={cerrarModalGuia}
+        >
+          <div
+            className="bg-slate-900 border border-indigo-500/40 rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-5 relative"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-slate-800 pb-3.5">
+              <div>
+                <span className="text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+                  Guía de sección
+                </span>
+                <h3 className="text-lg font-black text-white mt-1.5">
+                  {GUIAS_POR_MODULO[modalGuiaModulo]!.titulo}
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  {GUIAS_POR_MODULO[modalGuiaModulo]!.subtitulo}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={cerrarModalGuia}
+                className="p-1.5 bg-slate-950 hover:bg-slate-800 text-slate-400 hover:text-white rounded-xl border border-slate-800 transition shrink-0"
+                aria-label="Cerrar guía"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <ul className="space-y-2.5 max-h-[60vh] overflow-y-auto pr-1">
+              {GUIAS_POR_MODULO[modalGuiaModulo]!.vinetas.map((item, i) => (
+                <li
+                  key={i}
+                  className={`p-3.5 rounded-2xl border space-y-1 ${
+                    item.destacado
+                      ? 'bg-indigo-950/40 border-indigo-500/40'
+                      : 'bg-slate-950 border-slate-800'
+                  }`}
+                >
+                  <div className="flex items-start gap-2">
+                    <span className={`mt-1.5 w-2 h-2 rounded-full shrink-0 ${
+                      item.destacado ? 'bg-amber-400' : 'bg-indigo-400'
+                    }`} />
+                    <div>
+                      <p className={`text-xs font-extrabold ${
+                        item.destacado ? 'text-amber-300' : 'text-white'
+                      }`}>
+                        {item.titulo}
+                      </p>
+                      <p className="text-[11px] text-slate-300 leading-relaxed mt-0.5">
+                        {item.detalle}
+                      </p>
+                    </div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+
+            <button
+              type="button"
+              onClick={cerrarModalGuia}
+              className="w-full py-3 bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs rounded-2xl transition shadow-lg"
+            >
+              ¡Entendido!
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* MENÚ DE NAVEGACIÓN INFERIOR */}
       <nav className="fixed bottom-4 inset-x-0 z-40 px-3 flex justify-center pointer-events-none">
