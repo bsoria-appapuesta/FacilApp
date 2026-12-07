@@ -72,9 +72,7 @@ export default function SuperAdminPage() {
 
   async function cargarNegocios() {
     const { data: listaNegocios, error } = await supabase
-      .from('negocios')
-      .select('*, turnos:turnos(count)')
-      .order('created_at', { ascending: false })
+      .rpc('get_negocios_con_email')
 
     if (error) {
       alert('Error cargando negocios: ' + error.message)
@@ -159,13 +157,14 @@ export default function SuperAdminPage() {
       ...n,
       diasRestantes: diffDias,
       estaVencido: esVencido,
-      totalTurnos: n.turnos?.[0]?.count || 0
+      totalTurnos: Number(n.total_turnos) || 0
     }
   })
 
   const negociosFiltrados = negociosConDias.filter(n => {
     const coincideTexto = n.nombre?.toLowerCase().includes(busqueda.toLowerCase()) || 
                           n.slug?.toLowerCase().includes(busqueda.toLowerCase()) ||
+                          n.user_email?.toLowerCase().includes(busqueda.toLowerCase()) ||
                           n.id?.toLowerCase().includes(busqueda.toLowerCase())
 
     if (!coincideTexto) return false
@@ -246,7 +245,7 @@ export default function SuperAdminPage() {
             <Search className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
             <input
               type="text"
-              placeholder="Buscar por nombre, slug o ID..."
+              placeholder="Buscar por nombre, email, slug o ID..."
               value={busqueda}
               onChange={(e) => setBusqueda(e.target.value)}
               className="w-full bg-slate-950 border border-slate-800 rounded-xl py-2 pl-9 pr-3 text-xs text-white focus:outline-none focus:border-indigo-500"
@@ -287,7 +286,7 @@ export default function SuperAdminPage() {
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-950/70 border-b border-slate-800 text-[10px] uppercase font-bold text-slate-400 tracking-wider">
                 <tr>
-                  <th className="p-4">Negocio / Slug</th>
+                  <th className="p-4">Negocio / Email / Slug</th>
                   <th className="p-4">Creado</th>
                   <th className="p-4">Estado Suscripción</th>
                   <th className="p-4">Vencimiento</th>
@@ -317,6 +316,9 @@ export default function SuperAdminPage() {
                             </div>
                             <div className="truncate">
                               <p className="font-bold text-white text-sm truncate">{neg.nombre}</p>
+                              {neg.user_email && (
+                                <p className="text-[11px] text-slate-300 truncate">{neg.user_email}</p>
+                              )}
                               <div className="flex items-center gap-2 text-[10px] text-slate-400">
                                 <span>/{neg.slug}</span>
                                 <a 
