@@ -78,7 +78,8 @@ function LoginContent() {
   const [cargandoRecuperar, setCargandoRecuperar] = useState(false)
   const [mensajeRecuperar, setMensajeRecuperar] = useState<{ tipo: 'error' | 'exito'; texto: string } | null>(null)
 
-  const googleButtonRef = useRef<HTMLDivElement>(null)
+  const googleButtonWrapperRef = useRef<HTMLDivElement>(null)
+  const googleHiddenBtnRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     const verificarSesionExistente = async () => {
@@ -112,7 +113,9 @@ function LoginContent() {
       process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID ||
       '77876380709-ajch59tjqtfb4s3provr0dvna648olel.apps.googleusercontent.com'
 
-    if (!window.google || !googleButtonRef.current) return
+    if (!window.google || !googleHiddenBtnRef.current) return
+
+    const anchoContenedor = googleButtonWrapperRef.current?.offsetWidth || 380
 
     window.google.accounts.id.initialize({
       client_id: clientId,
@@ -141,15 +144,15 @@ function LoginContent() {
       use_fedcm_for_prompt: true,
     })
 
-    googleButtonRef.current.innerHTML = ''
+    googleHiddenBtnRef.current.innerHTML = ''
 
-    window.google.accounts.id.renderButton(googleButtonRef.current, {
+    window.google.accounts.id.renderButton(googleHiddenBtnRef.current, {
       type: 'standard',
-      theme: 'outline',
+      theme: 'filled_black',
       size: 'large',
       text: 'continue_with',
       shape: 'rectangular',
-      width: 340,
+      width: anchoContenedor,
     })
 
     window.google.accounts.id.prompt()
@@ -473,22 +476,46 @@ function LoginContent() {
           <div className="flex-grow border-t border-slate-800"></div>
         </div>
 
-        {/* BOTÓN NATIVO DE GOOGLE (GOOGLE IDENTITY SERVICES) */}
-        <div className="w-full flex flex-col items-center">
+        {/* BOTÓN PRO DE GOOGLE (DISEÑO SAAS + IFRAME NATIVO SUPERPUESTO) */}
+        <div
+          ref={googleButtonWrapperRef}
+          className={`relative w-full h-[44px] rounded-xl overflow-hidden group transition ${
+            cargandoGoogle || cargando ? 'opacity-60 pointer-events-none' : ''
+          }`}
+        >
+          {/* Capa visual a medida (100% alineada con el diseño de FacilApp) */}
+          <div className="w-full h-full bg-slate-950 group-hover:bg-slate-800/90 border border-slate-700/80 group-hover:border-slate-600 text-slate-100 font-bold text-xs rounded-xl flex items-center justify-center gap-2.5 transition shadow-md">
+            <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
+              <path
+                fill="#4285F4"
+                d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+              />
+              <path
+                fill="#34A853"
+                d="M12 24c3.3 0 6.08-1.09 8.11-2.96l-3.88-3.05c-1.1.74-2.51 1.18-4.23 1.18-3.26 0-6.02-2.2-7-5.16H1.01v3.14C3.05 21.2 7.24 24 12 24Z"
+              />
+              <path
+                fill="#FBBC05"
+                d="M5 14.01c-.25-.74-.39-1.54-.39-2.36 0-.82.14-1.62.39-2.36V6.15H1.01C.37 7.43 0 8.87 0 10.39s.37 2.96 1.01 4.24l3.99-3.14Z"
+              />
+              <path
+                fill="#EA4335"
+                d="M12 4.75c1.79 0 3.41.62 4.68 1.82l3.51-3.51C18.07 1.19 15.3 0 12 0 7.24 0 3.05 2.8 1.01 6.85l3.99 3.14c.98-2.96 3.74-5.24 7-5.24Z"
+              />
+            </svg>
+            <span>{cargandoGoogle ? 'Conectando con Google...' : 'Continuar con Google'}</span>
+          </div>
+
+          {/* Capa funcional oficial de Google (invisible encima para capturar el clic real) */}
           <div
-            ref={googleButtonRef}
-            className={`min-h-[44px] flex justify-center transition-opacity ${
-              cargandoGoogle || cargando ? 'opacity-50 pointer-events-none' : ''
-            }`}
+            ref={googleHiddenBtnRef}
+            className="absolute inset-0 opacity-[0.001] flex items-center justify-center cursor-pointer"
           />
-          {cargandoGoogle && (
-            <p className="text-[11px] text-slate-400 mt-1.5">Conectando con Google...</p>
-          )}
         </div>
 
-        <p className="text-[10px] text-center text-slate-500 leading-relaxed pt-1">
+        <p className="text-[10px] text-center text-slate-400 leading-relaxed pt-1 pb-2">
           Al continuar aceptás nuestras{' '}
-          <Link href="/legal" className="text-slate-400 underline hover:text-white">
+          <Link href="/legal" className="text-slate-300 underline hover:text-white">
             condiciones de servicio y política de privacidad
           </Link>
           . Renovación voluntaria de $16.400/mes tras los 10 días de prueba.
