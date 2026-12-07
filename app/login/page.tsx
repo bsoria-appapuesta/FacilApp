@@ -1,10 +1,40 @@
 'use client'
 
-import { useState, useEffect, Suspense } from 'react'
+import { useState, useEffect, useRef, Suspense } from 'react'
+import Script from 'next/script'
 import { supabase, SUPERADMIN_EMAIL } from '@/lib/supabase'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { Sparkles, CheckCircle2, Lock, Eye, EyeOff } from 'lucide-react'
+
+declare global {
+  interface Window {
+    google?: {
+      accounts: {
+        id: {
+          initialize: (config: {
+            client_id: string
+            callback: (response: { credential: string }) => void
+            use_fedcm_for_prompt?: boolean
+          }) => void
+          renderButton: (
+            parent: HTMLElement,
+            options: {
+              type?: 'standard' | 'icon'
+              theme?: 'outline' | 'filled_blue' | 'filled_black'
+              size?: 'large' | 'medium' | 'small'
+              text?: 'signin_with' | 'signup_with' | 'continue_with' | 'signin'
+              shape?: 'rectangular' | 'pill' | 'circle' | 'square'
+              width?: number
+            }
+          ) => void
+          prompt: () => void
+          cancel: () => void
+        }
+      }
+    }
+  }
+}
 
 function traducirError(mensajeIngles: string): string {
   const msg = mensajeIngles.toLowerCase()
@@ -48,6 +78,8 @@ function LoginContent() {
   const [cargandoRecuperar, setCargandoRecuperar] = useState(false)
   const [mensajeRecuperar, setMensajeRecuperar] = useState<{ tipo: 'error' | 'exito'; texto: string } | null>(null)
 
+  const googleButtonRef = useRef<HTMLDivElement>(null)
+
   useEffect(() => {
     const verificarSesionExistente = async () => {
       const { data: { session } } = await supabase.auth.getSession()
@@ -75,6 +107,63 @@ function LoginContent() {
     return () => subscription.unsubscribe()
   }, [router])
 
+  const inicializarGoogle = () => {
+    const clientId =
+      process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID ||
+      '77876380709-ajch59tjqtfb4s3provr0dvna648olel.apps.googleusercontent.com'
+
+    if (!window.google || !googleButtonRef.current) return
+
+    window.google.accounts.id.initialize({
+      client_id: clientId,
+      callback: async (response: { credential: string }) => {
+        try {
+          setMensaje(null)
+          setCargandoGoogle(true)
+
+          const { error } = await supabase.auth.signInWithIdToken({
+            provider: 'google',
+            token: response.credential,
+          })
+
+          if (error) {
+            setMensaje({ tipo: 'error', texto: traducirError(error.message) })
+          }
+        } catch {
+          setMensaje({
+            tipo: 'error',
+            texto: 'No se pudo completar el inicio de sesión con Google. Intentá nuevamente.',
+          })
+        } finally {
+          setCargandoGoogle(false)
+        }
+      },
+      use_fedcm_for_prompt: true,
+    })
+
+    googleButtonRef.current.innerHTML = ''
+
+    window.google.accounts.id.renderButton(googleButtonRef.current, {
+      type: 'standard',
+      theme: 'outline',
+      size: 'large',
+      text: 'continue_with',
+      shape: 'rectangular',
+      width: 340,
+    })
+
+    window.google.accounts.id.prompt()
+  }
+
+  useEffect(() => {
+    if (window.google) {
+      inicializarGoogle()
+    }
+    return () => {
+      window.google?.accounts.id.cancel()
+    }
+  }, [])
+
   function validarContrasena(pass: string): string | null {
     if (pass.length < 8) {
       return 'La contraseña debe tener al menos 8 caracteres.'
@@ -89,27 +178,6 @@ function LoginContent() {
       return 'La contraseña debe contener al menos un número.'
     }
     return null
-  }
-
-  async function handleLoginGoogle() {
-    setMensaje(null)
-    setCargandoGoogle(true)
-
-    const siteUrl = typeof window !== 'undefined'
-      ? window.location.origin
-      : (process.env.NEXT_PUBLIC_APP_URL || 'https://www.facil-app.com.ar')
-
-    const { error } = await supabase.auth.signInWithOAuth({
-      provider: 'google',
-      options: {
-        redirectTo: `${siteUrl}/admin`,
-      },
-    })
-
-    if (error) {
-      setCargandoGoogle(false)
-      setMensaje({ tipo: 'error', texto: traducirError(error.message) })
-    }
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -221,6 +289,12 @@ function LoginContent() {
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4">
+      <Script
+        src="https://accounts.google.com/gsi/client"
+        strategy="afterInteractive"
+        onLoad={inicializarGoogle}
+      />
+
       <div className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-5">
         
         {/* ENCABEZADO */}
@@ -399,33 +473,18 @@ function LoginContent() {
           <div className="flex-grow border-t border-slate-800"></div>
         </div>
 
-        {/* BOTÓN DE GOOGLE */}
-        <button
-          type="button"
-          onClick={handleLoginGoogle}
-          disabled={cargandoGoogle || cargando}
-          className="w-full bg-white hover:bg-slate-100 disabled:opacity-60 text-slate-900 font-bold py-3 px-4 rounded-xl text-xs transition shadow flex items-center justify-center gap-2.5"
-        >
-          <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
-            <path
-              fill="#4285F4"
-              d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
-            />
-            <path
-              fill="#34A853"
-              d="M12 24c3.3 0 6.08-1.09 8.11-2.96l-3.88-3.05c-1.1.74-2.51 1.18-4.23 1.18-3.26 0-6.02-2.2-7-5.16H1.01v3.14C3.05 21.2 7.24 24 12 24Z"
-            />
-            <path
-              fill="#FBBC05"
-              d="M5 14.01c-.25-.74-.39-1.54-.39-2.36 0-.82.14-1.62.39-2.36V6.15H1.01C.37 7.43 0 8.87 0 10.39s.37 2.96 1.01 4.24l3.99-3.14Z"
-            />
-            <path
-              fill="#EA4335"
-              d="M12 4.75c1.79 0 3.41.62 4.68 1.82l3.51-3.51C18.07 1.19 15.3 0 12 0 7.24 0 3.05 2.8 1.01 6.85l3.99 3.14c.98-2.96 3.74-5.24 7-5.24Z"
-            />
-          </svg>
-          <span>{cargandoGoogle ? 'Conectando con Google...' : 'Continuar con Google'}</span>
-        </button>
+        {/* BOTÓN NATIVO DE GOOGLE (GOOGLE IDENTITY SERVICES) */}
+        <div className="w-full flex flex-col items-center">
+          <div
+            ref={googleButtonRef}
+            className={`min-h-[44px] flex justify-center transition-opacity ${
+              cargandoGoogle || cargando ? 'opacity-50 pointer-events-none' : ''
+            }`}
+          />
+          {cargandoGoogle && (
+            <p className="text-[11px] text-slate-400 mt-1.5">Conectando con Google...</p>
+          )}
+        </div>
 
         <p className="text-[10px] text-center text-slate-500 leading-relaxed pt-1">
           Al continuar aceptás nuestras{' '}
