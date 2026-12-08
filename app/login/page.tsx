@@ -16,6 +16,7 @@ declare global {
             client_id: string
             callback: (response: { credential: string }) => void
             use_fedcm_for_prompt?: boolean
+            ux_mode?: 'popup' | 'redirect'
           }) => void
           renderButton: (
             parent: HTMLElement,
@@ -56,7 +57,19 @@ function traducirError(mensajeIngles: string): string {
   if (msg.includes('email not confirmed')) {
     return 'El correo no está confirmado todavía. Revisá tu casilla de correo.'
   }
-  return mensajeIngles
+  if (msg.includes('nonce')) {
+    return 'Error de validación de seguridad con Google. Intentá nuevamente o ingresá con tu correo.'
+  }
+  if (msg.includes('unacceptable audience') || msg.includes('invalid id token') || msg.includes('id_token')) {
+    return 'No se pudo verificar tu cuenta de Google. Intentá nuevamente en unos segundos.'
+  }
+  if (msg.includes('popup_closed') || msg.includes('cancelled')) {
+    return 'Se cerró la ventana de Google antes de completar el ingreso.'
+  }
+  if (msg.includes('user_disabled') || msg.includes('banned')) {
+    return 'Esta cuenta se encuentra deshabilitada. Contactá a soporte.'
+  }
+  return 'Ocurrió un error al iniciar sesión. Por favor, intentá nuevamente.'
 }
 
 function LoginContent() {
@@ -141,7 +154,8 @@ function LoginContent() {
           setCargandoGoogle(false)
         }
       },
-      use_fedcm_for_prompt: true,
+      use_fedcm_for_prompt: false,
+      ux_mode: 'popup',
     })
 
     googleHiddenBtnRef.current.innerHTML = ''
@@ -154,8 +168,6 @@ function LoginContent() {
       shape: 'rectangular',
       width: anchoContenedor,
     })
-
-    window.google.accounts.id.prompt()
   }
 
   useEffect(() => {
