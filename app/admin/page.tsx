@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { createClient } from '@supabase/supabase-js'
 import { useRouter } from 'next/navigation'
 import { 
@@ -33,7 +33,11 @@ import {
   ArrowDown,
   RefreshCw,
   Copy,
-  HelpCircle
+  HelpCircle,
+  Bell,
+  FileText,
+  Printer,
+  CheckCircle2
 } from 'lucide-react'
 
 import { 
@@ -194,8 +198,8 @@ const GUIAS_POR_MODULO: Partial<Record<TabModulo, {
         destacado: true
       },
       {
-        titulo: 'Días fuertes y servicios top',
-        detalle: 'Identificá qué días de la semana facturás más y cuáles son tus servicios más pedidos.'
+        titulo: 'Comprobantes de atención',
+        detalle: 'Podés emitir y compartir por WhatsApp un comprobante sencillo por cada turno finalizado.'
       }
     ]
   }
@@ -229,7 +233,6 @@ function sugerirHoraPM(desdeStr: string, hastaStr: string): string {
   return ''
 }
 
-// Normalización automática para que nunca falte el código de país
 function formatearNumeroWhatsApp(telefono: string): string {
   let limpio = (telefono || '').replace(/\D/g, '')
   if (!limpio) return ''
@@ -269,6 +272,11 @@ export default function AdminPage() {
   const [diasRestantes, setDiasRestantes] = useState<number | null>(null)
   const [pagandoMP, setPagandoMP] = useState(false)
   const [modalGuiaModulo, setModalGuiaModulo] = useState<TabModulo | null>(null)
+
+  // NUEVO: Notificaciones (Campanita) & Comprobante
+  const [mostrarNotificaciones, setMostrarNotificaciones] = useState(false)
+  const [comprobanteTurno, setComprobanteTurno] = useState<any | null>(null)
+  const notificacionesRef = useRef<HTMLDivElement>(null)
 
   // Configuración de Horarios
   const [horaApertura, setHoraApertura] = useState('09:00')
@@ -383,6 +391,44 @@ export default function AdminPage() {
     cargarDatos()
   }, [])
 
+  // Cerrar el menú desplegable de la campanita si se hace clic afuera
+  useEffect(() => {
+    function handleClickFuera(e: MouseEvent) {
+      if (notificacionesRef.current && !notificacionesRef.current.contains(e.target as Node)) {
+        setMostrarNotificaciones(false)
+      }
+    }
+    if (mostrarNotificaciones) {
+      document.addEventListener('mousedown', handleClickFuera)
+    }
+    return () => document.removeEventListener('mousedown', handleClickFuera)
+  }, [mostrarNotificaciones])
+
+  // Suscripción en tiempo real a nuevos turnos para actualizar la campanita al instante
+  useEffect(() => {
+    if (!negocio?.id) return
+
+    const canal = supabase
+      .channel(`turnos-notificaciones-${negocio.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'turnos',
+          filter: `negocio_id=eq.${negocio.id}`,
+        },
+        () => {
+          cargarSoloTurnos(negocio.id)
+        }
+      )
+      .subscribe()
+
+    return () => {
+      supabase.removeChannel(canal)
+    }
+  }, [negocio?.id])
+
   useEffect(() => {
     if (verificandoSesion || bloqueadoPorVencimiento || !negocio?.id) return
     if (!GUIAS_POR_MODULO[tab]) return
@@ -400,6 +446,16 @@ export default function AdminPage() {
       localStorage.setItem(`facilapp_guia_mod_${negocio.id}_${modalGuiaModulo}`, 'true')
     }
     setModalGuiaModulo(null)
+  }
+
+  async function cargarSoloTurnos(negocioId: string) {
+    const { data: turnosData } = await supabase
+      .from('turnos')
+      .select('*, servicios(nombre)')
+      .eq('negocio_id', negocioId)
+      .order('fecha_hora', { ascending: false })
+
+    if (turnosData) setTurnos(turnosData)
   }
 
   async function handlePagarConMercadoPago() {
@@ -438,7 +494,6 @@ export default function AdminPage() {
     let actualMin = hInicio * 60 + mInicio
     const limiteMin = hFin * 60 + mFin
 
-    // Se usa < para no ofrecer un turno a la hora exacta en que el local cierra
     while (actualMin < limiteMin) {
       const h = Math.floor(actualMin / 60)
       const m = actualMin % 60
@@ -467,7 +522,6 @@ export default function AdminPage() {
       slots = generarHorarios(horaApertura, horaCierre, intervaloMinutos)
     }
 
-    // Filtrar horarios que ya estén ocupados ese día por turnos pendientes o confirmados
     const horasOcupadas = new Set(
       turnos
         .filter(t => 
@@ -822,6 +876,37 @@ export default function AdminPage() {
     window.open(`https://wa.me/${celular}?text=${encodeURIComponent(mensaje)}`, '_blank')
   }
 
+  function enviarComprobanteWhatsApp(turno: any) {
+    const celular = formatearNumeroWhatsApp(turno.cliente_whatsapp || '')
+    if (!celular) {
+      alert('Este turno no tiene un teléfono de WhatsApp válido registrado.')
+      return
+    }
+
+    const f = new Date(turno.fecha_hora)
+    const fechaTxt = f.toLocaleDateString('es-AR')
+    const horaTxt = f.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    const servicioTxt = turno.servicios?.nombre || 'Servicio general'
+    const montoTxt = `$${Number(turno.monto_cobrado || 0).toLocaleString('es-AR')}`
+    const nroComprobante = String(turno.id || '').slice(0, 8).toUpperCase()
+
+    const mensaje =
+      `🧾 *COMPROBANTE DE ATENCIÓN*\n` +
+      `*${negocio?.nombre || 'FacilApp'}*\n` +
+      `Comprobante N°: #${nroComprobante}\n` +
+      `--------------------------\n` +
+      `• *Cliente:* ${turno.cliente_nombre}\n` +
+      `• *Servicio:* ${servicioTxt}\n` +
+      `• *Fecha:* ${fechaTxt}\n` +
+      `• *Hora:* ${horaTxt} hs\n` +
+      `• *Total abonado:* ${montoTxt}\n` +
+      `--------------------------\n` +
+      `_Comprobante interno no válido como factura._\n` +
+      `¡Gracias por elegirnos!`
+
+    window.open(`https://wa.me/${celular}?text=${encodeURIComponent(mensaje)}`, '_blank')
+  }
+
   async function handleEliminarTurno(turno: any) {
     if (!confirm(`¿Estás seguro de cancelar el turno de ${turno.cliente_nombre}?`)) return
 
@@ -1103,7 +1188,6 @@ export default function AdminPage() {
       return
     }
 
-    // Validar bloques horarios (corrido y cortado)
     for (const dia of DIAS_SEMANA_CONFIG) {
       const cfg = horariosDias[dia.key]
       if (!cfg?.abierto) continue
@@ -1142,7 +1226,6 @@ export default function AdminPage() {
       ? (cfgPrimerDia.cortado ? (cfgPrimerDia.hasta2 || cfgPrimerDia.hasta) : cfgPrimerDia.hasta)
       : horaCierre
 
-    // Sincronizar la visibilidad global del precio dentro de cada ítem del catálogo
     const galeriaActualizada = galeria.map(item => ({
       ...item,
       mostrar_precio: mostrarPreciosCatalogo ? (item.mostrar_precio !== false) : false
@@ -1307,6 +1390,29 @@ export default function AdminPage() {
         href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=Cinzel:wght@500;700;800&family=Dancing+Script:wght@600;700&family=Inter:wght@400;500;600;700&family=Lora:ital,wght@0,500;0,600;0,700;1,400&family=Montserrat:wght@400;500;600;700;800&family=Oswald:wght@500;600;700&family=Outfit:wght@400;500;600;700;800&family=Playfair+Display:ital,wght@0,600;0,700;0,800;1,600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Poppins:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap" 
         rel="stylesheet" 
       />
+
+      {/* ESTILO DE IMPRESIÓN SOLO PARA EL COMPROBANTE */}
+      <style jsx global>{`
+        @media print {
+          body * {
+            visibility: hidden;
+          }
+          #area-impresion-comprobante,
+          #area-impresion-comprobante * {
+            visibility: visible;
+          }
+          #area-impresion-comprobante {
+            position: fixed;
+            left: 0;
+            top: 0;
+            width: 100%;
+            background: #ffffff !important;
+            color: #0f172a !important;
+            box-shadow: none !important;
+            border: none !important;
+          }
+        }
+      `}</style>
       
       {/* ENCABEZADO SUPERIOR */}
       <header className="w-full bg-slate-900 border-b border-slate-800 sticky top-0 z-30">
@@ -1336,6 +1442,109 @@ export default function AdminPage() {
                   <span>{diasRestantes > 0 ? `${diasRestantes}d` : '0d'}</span>
                 </button>
               )}
+
+              {/* CAMPANITA DE NOTIFICACIONES DE TURNOS */}
+              <div className="relative" ref={notificacionesRef}>
+                <button
+                  type="button"
+                  onClick={() => setMostrarNotificaciones((prev) => !prev)}
+                  title="Notificaciones de turnos"
+                  aria-label="Notificaciones de turnos"
+                  className="relative py-2 px-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-bold flex items-center gap-1 border border-slate-700 transition"
+                >
+                  <Bell className={`w-3.5 h-3.5 shrink-0 ${turnosPendientes.length > 0 ? 'text-amber-400' : 'text-slate-300'}`} />
+                  {turnosPendientes.length > 0 && (
+                    <span className="absolute -top-1.5 -right-1.5 bg-rose-500 text-white text-[9px] min-w-[17px] h-[17px] px-1 flex items-center justify-center rounded-full font-black ring-2 ring-slate-900">
+                      {turnosPendientes.length}
+                    </span>
+                  )}
+                </button>
+
+                {mostrarNotificaciones && (
+                  <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl z-50 overflow-hidden">
+                    <div className="p-3.5 bg-slate-950 border-b border-slate-800 flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <Bell className="w-4 h-4 text-amber-400" />
+                        <span className="text-xs font-black text-white">
+                          Notificaciones de Turnos
+                        </span>
+                      </div>
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                        {turnosPendientes.length} pendiente{turnosPendientes.length === 1 ? '' : 's'}
+                      </span>
+                    </div>
+
+                    <div className="max-h-80 overflow-y-auto divide-y divide-slate-800/70">
+                      {turnosPendientes.length === 0 ? (
+                        <div className="p-6 text-center space-y-1">
+                          <p className="text-xs font-bold text-slate-400">Sin notificaciones nuevas</p>
+                          <p className="text-[11px] text-slate-500">
+                            Cuando un cliente reserve un turno aparecerá acá.
+                          </p>
+                        </div>
+                      ) : (
+                        turnosPendientes.map((t) => {
+                          const f = new Date(t.fecha_hora)
+                          return (
+                            <div key={t.id} className="p-3.5 hover:bg-slate-950/60 transition space-y-2">
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <p className="text-xs font-extrabold text-white truncate">
+                                    {t.cliente_nombre}
+                                  </p>
+                                  <p className="text-[11px] text-slate-400 truncate">
+                                    {t.servicios?.nombre || 'Servicio'} • ${t.monto_cobrado}
+                                  </p>
+                                  <p className="text-[10px] font-bold text-amber-400 mt-0.5">
+                                    📅 {f.toLocaleDateString()} • {f.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} hs
+                                  </p>
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setMostrarNotificaciones(false)
+                                    handleConfirmarTurno(t)
+                                  }}
+                                  className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] py-1.5 px-2.5 rounded-xl flex items-center justify-center gap-1 transition"
+                                >
+                                  <FaWhatsapp className="w-3.5 h-3.5" /> Confirmar & WA
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setTab('turnos')
+                                    seleccionarFechaEspecifica(extraerFechaLocalDeISO(t.fecha_hora))
+                                    setMostrarNotificaciones(false)
+                                  }}
+                                  className="bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-[11px] py-1.5 px-2.5 rounded-xl transition"
+                                >
+                                  Ver
+                                </button>
+                              </div>
+                            </div>
+                          )
+                        })
+                      )}
+                    </div>
+
+                    <div className="p-2.5 bg-slate-950 border-t border-slate-800">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTab('turnos')
+                          setMostrarNotificaciones(false)
+                        }}
+                        className="w-full text-center text-[11px] font-bold text-indigo-400 hover:text-indigo-300 py-1 transition"
+                      >
+                        Ir a Gestión de Turnos →
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
 
               {GUIAS_POR_MODULO[tab] && (
                 <button
@@ -1386,7 +1595,6 @@ export default function AdminPage() {
         {tab === 'turnos' && (
           <div className="space-y-6">
 
-            {/* AVISO PREVENTIVO DE VENCIMIENTO CUANDO QUEDAN 5 DÍAS O MENOS */}
             {diasRestantes !== null && diasRestantes <= 5 && (
               <div className="bg-slate-900 border border-amber-500/30 p-4 sm:p-5 rounded-3xl flex flex-col sm:flex-row items-center justify-between gap-3 shadow-xl">
                 <div className="flex items-center gap-2.5 text-amber-300 font-bold text-xs">
@@ -1965,7 +2173,7 @@ export default function AdminPage() {
           </div>
         )}
 
-        {/* PESTAÑA 3: HORARIOS (CON SOPORTE PARA HORARIO CORRIDO O CORTADO) */}
+        {/* PESTAÑA 3: HORARIOS */}
         {tab === 'horarios' && (
           <form onSubmit={handleGuardarConfiguracion} className="space-y-6">
             <div className="bg-slate-900 p-6 rounded-3xl border border-slate-800 space-y-4 shadow-xl">
@@ -2042,7 +2250,6 @@ export default function AdminPage() {
                           : 'bg-slate-950/40 border-slate-800/50 opacity-60'
                       }`}
                     >
-                      {/* FILA PRINCIPAL (TURNO 1 / MAÑANA) */}
                       <div className="flex items-center justify-between gap-3 flex-wrap">
                         <div className="flex items-center gap-3 min-w-[130px]">
                           <button
@@ -2098,7 +2305,6 @@ export default function AdminPage() {
                               <button
                                 type="button"
                                 onClick={() => {
-                                  // Sugerir automáticamente 13:00 y 16:00-20:00 si estaba en 09:00-18:00
                                   const esDefault = config.desde === '09:00' && config.hasta === '18:00'
                                   setHorariosDias(prev => ({
                                     ...prev,
@@ -2140,7 +2346,6 @@ export default function AdminPage() {
                         )}
                       </div>
 
-                      {/* SEGUNDA FILA: TURNO TARDE (CUANDO ESTÁ ACTIVO EL HORARIO CORTADO) */}
                       {config.abierto && config.cortado && (
                         <div className="flex items-center justify-end gap-2 flex-wrap pt-2 border-t border-slate-800/70">
                           <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300 bg-amber-500/10 border border-amber-500/30 px-2 py-0.5 rounded-lg">
@@ -2185,7 +2390,6 @@ export default function AdminPage() {
                         </div>
                       )}
 
-                      {/* ALERTAS DE VALIDACIÓN DEL DÍA */}
                       {turno1Invalido && (
                         <div className="flex items-center justify-between gap-2 flex-wrap pt-1.5 border-t border-rose-500/20 text-[11px] text-rose-300">
                           <span className="flex items-center gap-1.5">
@@ -2862,7 +3066,7 @@ export default function AdminPage() {
           </div>
         )}
 
-        {/* PESTAÑA 6: HISTORIAL */}
+        {/* PESTAÑA 6: HISTORIAL Y BALANCES */}
         {tab === 'historial' && (
           <div className="space-y-6">
             <div className="bg-slate-900 p-6 rounded-3xl border border-slate-800 shadow-xl space-y-4">
@@ -3023,8 +3227,15 @@ export default function AdminPage() {
               </div>
             </div>
 
+            {/* DETALLE DE TURNOS FACTURADOS + BOTÓN COMPROBANTE */}
             <div className="bg-slate-900 p-6 rounded-3xl border border-slate-800 space-y-3 shadow-xl">
-              <h3 className="text-sm font-bold text-slate-300">Detalle de Turnos Facturados</h3>
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <h3 className="text-sm font-bold text-slate-300">Detalle de Turnos Facturados</h3>
+                <span className="text-[11px] text-slate-500">
+                  Tocá "Comprobante" para ver o compartir el recibo
+                </span>
+              </div>
+
               <div className="space-y-2">
                 {turnosFiltradosHistorial.length === 0 ? (
                   <p className="text-xs text-slate-500 py-6 text-center">No hay turnos finalizados en este período.</p>
@@ -3032,16 +3243,29 @@ export default function AdminPage() {
                   turnosFiltradosHistorial.map((t) => {
                     const f = new Date(t.fecha_hora)
                     return (
-                      <div key={t.id} className="bg-slate-950 p-3.5 rounded-2xl border border-slate-800/80 flex justify-between items-center gap-2">
+                      <div key={t.id} className="bg-slate-950 p-3.5 rounded-2xl border border-slate-800/80 flex justify-between items-center gap-2 flex-wrap">
                         <div className="min-w-0 flex-1">
                           <p className="font-bold text-xs text-white truncate">{t.cliente_nombre}</p>
                           <p className="text-[11px] text-slate-400 truncate">
                             {t.servicios?.nombre || 'Servicio'} • {f.toLocaleDateString()} a las {f.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} hs
                           </p>
                         </div>
-                        <span className="font-black text-emerald-400 text-sm bg-emerald-950/40 border border-emerald-900/50 px-2.5 py-1 rounded-xl shrink-0 whitespace-nowrap">
-                          +${t.monto_cobrado}
-                        </span>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setComprobanteTurno(t)}
+                            className="px-2.5 py-1.5 bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 rounded-xl text-[11px] font-bold flex items-center gap-1 transition"
+                            title="Ver comprobante de atención"
+                          >
+                            <FileText className="w-3.5 h-3.5" />
+                            <span>Comprobante</span>
+                          </button>
+
+                          <span className="font-black text-emerald-400 text-sm bg-emerald-950/40 border border-emerald-900/50 px-2.5 py-1 rounded-xl whitespace-nowrap">
+                            +${t.monto_cobrado}
+                          </span>
+                        </div>
                       </div>
                     )
                   })
@@ -3064,7 +3288,6 @@ export default function AdminPage() {
               </p>
             </div>
 
-            {/* ESTADO ACTUAL */}
             <div className="bg-slate-900 p-6 rounded-3xl border border-slate-800 shadow-xl space-y-4">
               <div className="flex items-center justify-between flex-wrap gap-3 pb-4 border-b border-slate-800">
                 <div>
@@ -3097,7 +3320,6 @@ export default function AdminPage() {
                 </div>
               </div>
 
-              {/* CARD PRECIO */}
               <div className="bg-indigo-950/40 border border-indigo-500/30 p-6 rounded-2xl space-y-4">
                 <div className="space-y-1">
                   <span className="text-xs font-bold text-indigo-300 flex items-center gap-1.5">
@@ -3111,7 +3333,6 @@ export default function AdminPage() {
                   </p>
                 </div>
 
-                {/* BOTÓN AUTOMÁTICO MERCADO PAGO */}
                 <button
                   type="button"
                   onClick={handlePagarConMercadoPago}
@@ -3123,7 +3344,6 @@ export default function AdminPage() {
                 </button>
               </div>
 
-              {/* INFO DE ACTIVACIÓN */}
               <div className="bg-slate-950 p-4 rounded-2xl border border-slate-800 space-y-2">
                 <div className="flex items-center gap-2 text-xs font-bold text-slate-300">
                   <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -3138,6 +3358,144 @@ export default function AdminPage() {
         )}
 
       </main>
+
+      {/* MODAL COMPROBANTE NO FISCAL */}
+      {comprobanteTurno && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setComprobanteTurno(null)}
+        >
+          <div
+            className="bg-slate-900 border border-slate-700 rounded-3xl max-w-sm w-full p-5 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-black text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
+                <FileText className="w-4 h-4 text-indigo-400" /> Vista de Comprobante
+              </span>
+              <button
+                type="button"
+                onClick={() => setComprobanteTurno(null)}
+                className="p-1.5 bg-slate-950 hover:bg-slate-800 text-slate-400 hover:text-white rounded-xl border border-slate-800 transition"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* TICKET / COMPROBANTE IMPRIMIBLE */}
+            <div
+              id="area-impresion-comprobante"
+              className="bg-white text-slate-900 rounded-2xl p-6 shadow-inner space-y-4 border border-slate-200"
+            >
+              {/* Encabezado del negocio */}
+              <div className="text-center border-b border-dashed border-slate-300 pb-4 space-y-1.5">
+                {logoUrl && (
+                  <img
+                    src={logoUrl}
+                    alt={negocio?.nombre || 'Logo'}
+                    className="w-12 h-12 rounded-full object-cover mx-auto border border-slate-200"
+                  />
+                )}
+                <h4 className="font-black text-base text-slate-900 leading-tight">
+                  {negocio?.nombre || 'Mi Negocio'}
+                </h4>
+                {ubicacion && (
+                  <p className="text-[11px] text-slate-500">{ubicacion}</p>
+                )}
+                <div className="pt-1">
+                  <span className="inline-block text-[10px] font-extrabold uppercase tracking-widest bg-slate-100 text-slate-700 px-2.5 py-0.5 rounded-full border border-slate-200">
+                    Comprobante de Servicio
+                  </span>
+                </div>
+              </div>
+
+              {/* Datos del turno */}
+              {(() => {
+                const fechaObj = new Date(comprobanteTurno.fecha_hora)
+                const fechaFormateada = fechaObj.toLocaleDateString('es-AR', {
+                  day: '2-digit',
+                  month: '2-digit',
+                  year: 'numeric',
+                })
+                const horaFormateada = fechaObj.toLocaleTimeString([], {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })
+                const codigoCorto = String(comprobanteTurno.id || '').slice(0, 8).toUpperCase()
+
+                return (
+                  <div className="space-y-2.5 text-xs">
+                    <div className="flex justify-between text-[11px] text-slate-500">
+                      <span>Comprobante N°</span>
+                      <span className="font-mono font-bold text-slate-700">#{codigoCorto}</span>
+                    </div>
+
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500">Cliente:</span>
+                      <span className="font-bold text-slate-900 text-right truncate">
+                        {comprobanteTurno.cliente_nombre}
+                      </span>
+                    </div>
+
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500">Servicio:</span>
+                      <span className="font-bold text-slate-900 text-right">
+                        {comprobanteTurno.servicios?.nombre || 'Servicio general'}
+                      </span>
+                    </div>
+
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500">Fecha:</span>
+                      <span className="font-semibold text-slate-800">{fechaFormateada}</span>
+                    </div>
+
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500">Hora:</span>
+                      <span className="font-semibold text-slate-800">{horaFormateada} hs</span>
+                    </div>
+
+                    <div className="border-t border-dashed border-slate-300 pt-3 mt-3 flex items-center justify-between">
+                      <span className="font-extrabold text-xs uppercase text-slate-700">Total Abonado</span>
+                      <span className="text-xl font-black text-emerald-600">
+                        ${Number(comprobanteTurno.monto_cobrado || 0).toLocaleString('es-AR')}
+                      </span>
+                    </div>
+                  </div>
+                )
+              })()}
+
+              {/* Pie aclaratorio no fiscal */}
+              <div className="border-t border-dashed border-slate-300 pt-3 text-center space-y-1">
+                <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wide flex items-center justify-center gap-1">
+                  <CheckCircle2 className="w-3 h-3 text-emerald-600" /> Servicio Finalizado
+                </p>
+                <p className="text-[9px] text-slate-400">
+                  Documento interno de control — No válido como factura fiscal.
+                </p>
+              </div>
+            </div>
+
+            {/* Botones de acción */}
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => enviarComprobanteWhatsApp(comprobanteTurno)}
+                className="py-2.5 px-3 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition shadow"
+              >
+                <FaWhatsapp className="w-4 h-4" /> Enviar por WA
+              </button>
+
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="py-2.5 px-3 bg-slate-800 hover:bg-slate-700 text-slate-100 font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 border border-slate-700 transition"
+              >
+                <Printer className="w-4 h-4" /> Imprimir / PDF
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* VENTANA MODAL EXPLICATIVA POR MÓDULO */}
       {modalGuiaModulo && GUIAS_POR_MODULO[modalGuiaModulo] && (
